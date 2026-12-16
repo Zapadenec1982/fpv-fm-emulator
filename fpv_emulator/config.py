@@ -9,6 +9,7 @@ from typing import Any, Dict, Mapping
 import yaml
 
 from .i18n import t
+from .iqfile import FileOptions
 
 _VALID_TYPES = {"static", "sweep", "power_ramp", "multi_drone"}
 
@@ -168,6 +169,11 @@ def validate_scenario(data: Dict[str, Any]) -> None:
                   fs=f"{fs / 1e6:.2f}", min=f"{_MIN_USABLE_FS_HZ / 1e6:.0f}"),
                 stacklevel=2,
             )
+
+    if data.get("file") is not None:
+        if not isinstance(data["file"], dict):
+            raise ValueError(t("Block 'file:' must be a mapping"))
+        FileOptions.from_dict(data["file"])     # names the bad field
 
     if stype == "sweep":
         _validate_sweep(block)

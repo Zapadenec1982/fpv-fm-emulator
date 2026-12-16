@@ -21,8 +21,13 @@ from fpv_emulator.bands import load_band_table
 from fpv_emulator.config import list_scenarios, load_scenario
 from fpv_emulator.firmware import AUTO, PROFILE_KEYS, profile_label
 from fpv_emulator.fm import occupied_bandwidth_hz
-from fpv_emulator.signal_gen import required_rf_bandwidth_hz, video_bandwidth_hz
+from fpv_emulator.signal_gen import (
+    check_offset_aliasing,
+    required_rf_bandwidth_hz,
+    video_bandwidth_hz,
+)
 from fpv_emulator.i18n import LANGUAGES, detect_language, get_language, set_language, t
+from fpv_emulator.iqfile import FileOptions
 from fpv_emulator.scenarios import ScenarioRunner
 from fpv_emulator.video import (
     STANDARDS,
@@ -141,8 +146,35 @@ _STATE_TYPES = {
     "band": str, "channel": str, "firmware": str, "hw": str,
     "standard": str, "pattern": str, "mode": str,
     "freq": float, "fs": float, "dev": float, "ac_tau": float,
+    "noise": _as_bool, "cnr": float, "cfo": float, "drift": float, "seconds": float,
     "gain": int, "burst": _as_bool, "verbose": _as_bool,
 }
+
+
+class _SettingsColumn(QtWidgets.QScrollArea):
+    """A column of controls that scrolls when the window is lower than the column.
+
+    QScrollArea's own size hint is capped at a few dozen text lines and its minimum
+    ignores the content, so the window would open with controls hidden and could be
+    squeezed until they are cut off. Both follow the content here.
+    """
+
+    def __init__(self, inner: QtWidgets.QWidget):
+        super().__init__()
+        self.setWidget(inner)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+
+    def sizeHint(self) -> QtCore.QSize:
+        hint = self.widget().sizeHint()
+        return QtCore.QSize(hint.width() + self.verticalScrollBar().sizeHint().width(),
+                            hint.height())
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        width = (self.widget().minimumSizeHint().width()
+                 + self.verticalScrollBar().sizeHint().width())
+        return QtCore.QSize(width, 160)
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -251,9 +283,19 @@ class MainWindow(QtWidgets.QMainWindow):
             self.log.setPlainText(state["log"])
             self.log.moveCursor(QtGui.QTextCursor.End)
 
+    def opening_size(self, available: QtCore.QSize) -> QtCore.QSize:
+        """Tall enough to show every control, as far as the screen allows."""
+        title_bar = 40
+        return QtCore.QSize(920, max(640, min(self.sizeHint().height(),
+                                              available.height() - title_bar)))
+
     # -- left: controls -----------------------------------------------------
     def _build_left(self) -> QtWidgets.QVBoxLayout:
+        """The settings scroll if the window is too low for them; power, mode and
+        Start/Stop stay put below, because they are used while transmitting."""
+        outer = QtWidgets.QVBoxLayout()
         col = QtWidgets.QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
 
         # backend
         gb_be = QtWidgets.QGroupBox(t("Output"))
@@ -384,6 +426,42 @@ class MainWindow(QtWidgets.QMainWindow):
         f.addRow(self.chk_burst)
         col.addWidget(gb_sig)
 
+        # what happens to the signal on its way into a file (backend=file only)
+        self.gb_file = QtWidgets.QGroupBox(t("File output"))
+        f = QtWidgets.QFormLayout(self.gb_file)
+
+        def spin(low, high, decimals, suffix, step, special=None, value=0.0):
+            box = QtWidgets.QDoubleSpinBox()
+            box.setRange(low, high)
+            box.setDecimals(decimals)
+            box.setSuffix(" " + suffix)
+            box.setSingleStep(step)
+            if special:
+                box.setSpecialValueText(special)
+            box.setValue(value)     # before connecting: the readout does not exist yet
+            box.valueChanged.connect(self._update_readouts)
+            return box
+
+        self.sp_seconds = spin(0.0, 600.0, 2, t("s"), 1.0, t("one frame"))
+        self.chk_noise = QtWidgets.QCheckBox(t("Noise, CNR:"))
+        self.chk_noise.toggled.connect(self._update_readouts)
+        self.sp_cnr = spin(-30.0, 60.0, 1, t("dB"), 1.0, value=20.0)
+        self.sp_cnr.setToolTip(
+            t("Carrier-to-noise ratio in 17 MHz, the width of this FM video. The "
+              "reference bandwidth and the noise seed can be changed in a scenario "
+              "or on the command line."))
+        self.sp_cfo = spin(-10000.0, 10000.0, 1, t("kHz"), 10.0)
+        self.sp_drift = spin(-10000.0, 10000.0, 2, t("kHz/s"), 1.0)
+        f.addRow(t("Length:"), self.sp_seconds)
+        f.addRow(self.chk_noise, self.sp_cnr)
+        f.addRow(t("Carrier offset:"), self.sp_cfo)
+        f.addRow(t("Carrier drift:"), self.sp_drift)
+        col.addWidget(self.gb_file)
+        col.addStretch(1)
+        settings = QtWidgets.QWidget()
+        settings.setLayout(col)
+        outer.addWidget(_SettingsColumn(settings), 1)
+
         # power
         self.gb_pw = gb_pw = QtWidgets.QGroupBox(t("Power (tx_hardwaregain)"))
         v = QtWidgets.QVBoxLayout(gb_pw)
@@ -395,7 +473,7 @@ class MainWindow(QtWidgets.QMainWindow):
             lambda x: (self.lbl_gain.setText(t("{v} dB", v=x)), self._live_gain(x)))
         v.addWidget(self.sl_gain)
         v.addWidget(self.lbl_gain)
-        col.addWidget(gb_pw)
+        outer.addWidget(gb_pw)
 
         # mode + start/stop
         gb_run = QtWidgets.QGroupBox(t("Mode"))
@@ -415,10 +493,8 @@ class MainWindow(QtWidgets.QMainWindow):
         hb.addWidget(self.btn_start)
         hb.addWidget(self.btn_stop)
         v.addLayout(hb)
-        col.addWidget(gb_run)
-
-        col.addStretch(1)
-        return col
+        outer.addWidget(gb_run)
+        return outer
 
     # -- right: preview + readouts + log ------------------------------------
     def _build_right(self) -> QtWidgets.QVBoxLayout:
@@ -473,6 +549,11 @@ class MainWindow(QtWidgets.QMainWindow):
             "fs": self.sp_fs.value(),
             "dev": self.sp_dev.value(),
             "ac_tau": self.sp_ac.value(),
+            "noise": self.chk_noise.isChecked(),
+            "cnr": self.sp_cnr.value(),
+            "cfo": self.sp_cfo.value(),
+            "drift": self.sp_drift.value(),
+            "seconds": self.sp_seconds.value(),
             "burst": self.chk_burst.isChecked(),
             "verbose": self.chk_verbose.isChecked(),
             "gain": self.sl_gain.value(),
@@ -557,13 +638,18 @@ class MainWindow(QtWidgets.QMainWindow):
         for spin, value in ((self.sp_freq, state.get("freq")),
                             (self.sp_fs, state.get("fs")),
                             (self.sp_dev, state.get("dev")),
-                            (self.sp_ac, state.get("ac_tau"))):
+                            (self.sp_ac, state.get("ac_tau")),
+                            (self.sp_cnr, state.get("cnr")),
+                            (self.sp_cfo, state.get("cfo")),
+                            (self.sp_drift, state.get("drift")),
+                            (self.sp_seconds, state.get("seconds"))):
             if value is not None:
                 spin.blockSignals(True)
                 spin.setValue(float(value))
                 spin.blockSignals(False)
 
         self.chk_burst.setChecked(bool(state.get("burst")))
+        self.chk_noise.setChecked(bool(state.get("noise")))
         self.chk_verbose.setChecked(bool(state.get("verbose")))
 
         gain = int(state.get("gain", self.sl_gain.value()))
@@ -657,6 +743,23 @@ class MainWindow(QtWidgets.QMainWindow):
             "color_burst": self.chk_burst.isChecked(),
             "ac_tau_ms": self.sp_ac.value(),
         }
+
+    def _current_file(self) -> dict:
+        """The «File output» group as a scenario's file: block."""
+        return {
+            "seconds": self.sp_seconds.value(),
+            "cnr_db": self.sp_cnr.value() if self.chk_noise.isChecked() else None,
+            "cfo_hz": self.sp_cfo.value() * 1e3,
+            "drift_hz_s": self.sp_drift.value() * 1e3,
+        }
+
+    def _file_options(self, scenario: dict | None) -> FileOptions:
+        """What this run does to the file: nothing unless the backend writes one.
+        ``scenario`` None is the manual carrier, whose options are the widgets'."""
+        if self.cb_backend.currentText() != "file":
+            return FileOptions()
+        block = self._current_file() if scenario is None else scenario.get("file")
+        return FileOptions.from_dict(block)
 
     # -- scenario introspection (the readout must describe what really goes on air) --
     def _selected_scenario(self) -> dict | None:
@@ -783,6 +886,8 @@ class MainWindow(QtWidgets.QMainWindow):
         video_bw = video_bandwidth_hz(alias_patterns, std)
         bw = occupied_bandwidth_hz(dev, video_bw)
         max_offset = max((abs(o) for o in offsets), default=0.0)
+        file_opt = self._file_options(scen)
+        max_offset += file_opt.max_offset_hz(file_opt.seconds or std.frame_period_s)
         if offsets:
             bw += max(offsets) - min(offsets)   # multi-drone span, as in signal_gen
         ok, warn = self.bands.check_reachable(freq, self.cb_hw.currentText())
@@ -808,6 +913,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ]
         if vtx.ac_tau_ms:
             lines.append(t("AC coupling: {tau} ms", tau=f"{vtx.ac_tau_ms:g}"))
+        lines += file_opt.describe(fs, self.ed_file.text())
         if bw > fs:
             lines.append(t("⚠ Occupied bandwidth is wider than the sample rate — "
                            "raise fs or lower the deviation."))
@@ -818,12 +924,17 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_scenario(self) -> dict:
         mode = self.cb_mode.currentData()
         if mode is None:
-            return {
+            scenario = {
                 "name": "GUI-static",
                 "type": "static",
                 "signal": self._current_signal(),
                 "static": {"freq_mhz": self.sp_freq.value(), "hold_s": 0},
             }
+            # only for a file: left in for a board, they would draw a warning about
+            # settings that are not even on the screen
+            if self.cb_backend.currentText() == "file":
+                scenario["file"] = self._current_file()
+            return scenario
         return load_scenario(list_scenarios()[mode])
 
     def _rf_bw_for(self, scenario, fs: float) -> float:
@@ -853,7 +964,19 @@ class MainWindow(QtWidgets.QMainWindow):
                        serial=self.ed_serial.text().strip(),
                        amp=self.chk_amp.isChecked(),
                        firmware=str(self.cb_fw.currentData() or AUTO))
-        return make_sink(kind, cfg, file_path=self.ed_file.text())
+        file_opt = FileOptions.from_dict((scenario or {}).get("file"))
+        if kind == "file" and scenario is not None:
+            self._check_file_offset(scenario, file_opt, fs)
+        return make_sink(kind, cfg, file_path=self.ed_file.text(), file_options=file_opt)
+
+    def _check_file_offset(self, scenario: dict, opt: FileOptions, fs: float) -> None:
+        """The readout shows aliasing too, but the log is what is read afterwards."""
+        view = self._scenario_view(scenario)
+        std = get_standard(view["standard"])
+        reach = max((abs(o) for o in view["offsets_hz"]), default=0.0)
+        check_offset_aliasing(
+            view["alias_patterns"], std, fs, view["dev"],
+            reach + opt.max_offset_hz(opt.seconds or std.frame_period_s), view["vtx"])
 
     #: «HW range» presets that describe a Pluto, and the one that describes a HackRF
     _PLUTO_HW = ("hacked", "stock")
@@ -882,6 +1005,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.chk_amp.setEnabled(hackrf and idle)
         self.ed_device.setEnabled(soapy and idle)
         self.btn_devices.setEnabled(soapy and idle)
+        # hidden rather than locked: four more rows that can never apply to a board
+        self.gb_file.setVisible(name == "file")
         self.btn_probe.setText(t("Probe HackRF") if hackrf else t("Probe Pluto"))
 
         # HW range: a HackRF has exactly one, and the Pluto presets cannot be
@@ -927,6 +1052,7 @@ class MainWindow(QtWidgets.QMainWindow):
         soapy = (name == "soapy")
         hackrf = (name == "hackrf")
         self._sync_backend_controls()
+        self._update_readouts()     # the file options appear in it and disappear
         if name == "null":
             self._log(t("[WARN] backend = null — dry run, nothing goes on air."))
         elif hackrf:
@@ -983,7 +1109,8 @@ class MainWindow(QtWidgets.QMainWindow):
         would otherwise transmit the PREVIOUS frequency while the box shows the
         new one — indistinguishable, from the outside, from "it did not start".
         """
-        for box in (self.sp_freq, self.sp_fs, self.sp_dev, self.sp_ac):
+        for box in (self.sp_freq, self.sp_fs, self.sp_dev, self.sp_ac,
+                    self.sp_seconds, self.sp_cnr, self.sp_cfo, self.sp_drift):
             box.interpretText()
 
     def _on_start(self):
@@ -1078,6 +1205,7 @@ class MainWindow(QtWidgets.QMainWindow):
         manual_signal = (not running) and (not scenario_mode)
         for w in (self.cb_std, self.cb_pattern, self.sp_fs, self.sp_dev, self.sp_ac):
             w.setEnabled(manual_signal)
+        self.gb_file.setEnabled(manual_signal)      # the scenario's file: block rules
         self.gb_sig.setToolTip(
             t("The scenario file sets the standard, pattern, sample rate and "
               "deviation. Choose «Manual carrier (static)» to set them by hand.")
@@ -1131,7 +1259,7 @@ def main():
     app.setWindowIcon(QtGui.QIcon(
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.svg")))
     win = MainWindow()
-    win.resize(920, 640)
+    win.resize(win.opening_size(win.screen().availableSize()))
     win.show()
     win.preview.show_pattern(win.cb_pattern.currentText())
     sys.exit(app.exec())

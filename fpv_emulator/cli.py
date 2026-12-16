@@ -11,6 +11,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import math
 import signal
 import sys
@@ -29,9 +30,15 @@ from .config import (
 from .firmware import AUTO, PROFILE_KEYS
 from .fm import to_int16_iq
 from .i18n import available_languages, detect_language, set_language, t
+from .iqfile import DEFAULT_CNR_BW_HZ, FileOptions, write_iq
 from .probe import probe
 from .scenarios import ScenarioRunner, SignalParams
-from .signal_gen import generate_frame_iq, required_rf_bandwidth_hz, video_bandwidth_hz
+from .signal_gen import (
+    check_offset_aliasing,
+    generate_frame_iq,
+    required_rf_bandwidth_hz,
+    video_bandwidth_hz,
+)
 from .video import get_standard, list_all_patterns, list_color_patterns, list_patterns
 from .vtx import VtxEffects
 
@@ -184,6 +191,14 @@ def _vtx_from_args(args) -> VtxEffects:
     return VtxEffects(ac_tau_ms=args.ac_tau_ms or 0.0)
 
 
+_FILE_KEYS = [f.name for f in dataclasses.fields(FileOptions)]
+
+
+def _file_args(args) -> dict:
+    """The file options given on the command line, keyed as in a scenario's file: block."""
+    return {k: getattr(args, k) for k in _FILE_KEYS if getattr(args, k) is not None}
+
+
 def _latency_signal(args):
     """Build the IQ buffer shared by the latency commands."""
     std = get_standard(args.standard)
@@ -320,30 +335,40 @@ def _cmd_latency(args) -> int:
     return 0
 
 
+def _error_text(exc: BaseException) -> str:
+    """The message without KeyError's quotes; an OSError keeps its text and path
+    (its first argument alone is a bare errno)."""
+    return exc.args[0] if len(exc.args) == 1 else str(exc)
+
+
 def cmd_gen(args) -> int:
+    try:
+        return _cmd_gen(args)
+    except (ValueError, KeyError, OSError) as exc:
+        print(t("[ERROR] {msg}", msg=_error_text(exc)), file=sys.stderr)
+        return 1
+
+
+def _cmd_gen(args) -> int:
+    opt = FileOptions.from_dict(_file_args(args))
     std = get_standard(args.standard)
     fs = float(args.sample_rate)
     frame = generate_frame_iq(args.pattern, std, fs, float(args.deviation),
                               vtx=_vtx_from_args(args))
-    iq16 = to_int16_iq(frame.iq)
-    # write
-    if args.out.endswith(".npy"):
-        import numpy as np
-        np.save(args.out, iq16.astype("complex64"))
-    else:
-        import numpy as np
-        inter = np.empty(iq16.size * 2, dtype=np.int16)
-        inter[0::2] = iq16.real.astype(np.int16)
-        inter[1::2] = iq16.imag.astype(np.int16)
-        inter.tofile(args.out)
+    check_offset_aliasing([args.pattern], std, fs, frame.deviation_pp_hz,
+                          opt.max_offset_hz(opt.seconds or frame.duration_s),
+                          _vtx_from_args(args))
+    n = write_iq(args.out, to_int16_iq(frame.iq), fs, opt)
     print(t("Wrote {n} samples ({ms} ms/frame) -> {out}",
-            n=frame.n_samples, ms=f"{frame.duration_s * 1e3:.2f}", out=args.out))
+            n=n, ms=f"{frame.duration_s * 1e3:.2f}", out=args.out))
     print(t("  standard={std}, pattern={pattern}, fs={fs} MSPS",
             std=frame.std_name, pattern=frame.pattern, fs=f"{fs / 1e6:.2f}"))
     print(t("  deviation pp={dev} MHz, occupied bandwidth ~{bw} MHz",
             dev=f"{frame.deviation_pp_hz / 1e6:.2f}", bw=f"{frame.occupied_bw_hz / 1e6:.1f}"))
     if args.ac_tau_ms:
         print("  " + t("AC coupling: {tau} ms", tau=f"{args.ac_tau_ms:g}"))
+    for line in opt.describe(fs, args.out):
+        print("  " + line)
     return 0
 
 
@@ -373,10 +398,9 @@ def _gain_from_arg(value) -> float:
 def cmd_tx(args) -> int:
     try:
         return _cmd_tx(args)
-    except (ValueError, KeyError, FileNotFoundError, RuntimeError) as exc:
+    except (ValueError, KeyError, OSError, RuntimeError) as exc:
         # a bad channel/field must read as a message, not as a traceback
-        msg = exc.args[0] if exc.args else str(exc)
-        print(t("[ERROR] {msg}", msg=msg), file=sys.stderr)
+        print(t("[ERROR] {msg}", msg=_error_text(exc)), file=sys.stderr)
         return 1
 
 
@@ -418,6 +442,16 @@ def _cmd_tx(args) -> int:
     if args.ac_tau_ms is not None:
         scenario["signal"] = {**(scenario.get("signal") or {}), "ac_tau_ms": args.ac_tau_ms}
 
+    # Likewise for the file options, key by key. On another backend they can only be
+    # a mistake: the run would be clean and look as if it were not.
+    given = _file_args(args)
+    if given:
+        if args.backend != "file":
+            raise ValueError(t("{flags}: only for --backend file (and the gen command)",
+                               flags=", ".join("--" + k.replace("_", "-") for k in given)))
+        scenario["file"] = {**(scenario.get("file") or {}), **given}
+    file_opt = FileOptions.from_dict(scenario.get("file"))
+
     # HW range warning
     sp = SignalParams.from_dict(scenario.get("signal"))
     fs = sp.sample_rate
@@ -432,11 +466,18 @@ def _cmd_tx(args) -> int:
                    rf_bw_hz=rf_bw, device=args.device,
                    serial=args.serial, amp=args.amp,
                    firmware=args.firmware)
-    sink = make_sink(args.backend, cfg, file_path=args.out)
+    sink = make_sink(args.backend, cfg, file_path=args.out, file_options=file_opt)
 
     runner = ScenarioRunner(sink, bt, on_event=lambda e: print(_fmt_event(e)))
     print(t("Backend: {backend}  |  fs={fs} MSPS  |  scenario: {name}",
             backend=args.backend, fs=f"{fs / 1e6:.2f}", name=t(scenario.get("name", ""))))
+    if args.backend == "file":
+        std = get_standard(sp.standard)
+        reach = max((abs(o) for o in offsets), default=0.0)
+        check_offset_aliasing(pats, std, fs, sp.deviation_pp_hz, reach + file_opt.max_offset_hz(
+            file_opt.seconds or std.frame_period_s), sp.vtx)
+        for line in file_opt.describe(fs, args.out):
+            print("  " + line)
     try:
         return _run_scenario(runner, scenario)
     finally:
@@ -473,6 +514,22 @@ def build_parser() -> argparse.ArgumentParser:
         help=t("AC-coupled transmitter: time constant of the baseline drift after the "
                "vertical sync, ms; 0 = off (default). About 13 fits the one real "
                "transmitter measured"))
+    # What happens to the signal on its way into a file. None = not given, so that
+    # a scenario's own file: block is overridden key by key.
+    file_parent = argparse.ArgumentParser(add_help=False)
+    g = file_parent.add_argument_group(t("file output (gen, tx --backend file)"))
+    g.add_argument("--seconds", type=float, metavar="S",
+                   help=t("length of the file, s (default: one frame)"))
+    g.add_argument("--cnr-db", type=float, metavar="DB",
+                   help=t("add white noise: carrier-to-noise ratio, dB (default: no noise)"))
+    g.add_argument("--cnr-bw-hz", type=float, metavar="HZ",
+                   help=t("bandwidth the CNR refers to (default {bw})",
+                          bw=f"{DEFAULT_CNR_BW_HZ:.0f}"))
+    g.add_argument("--cfo-hz", type=float, metavar="HZ", help=t("carrier offset, Hz"))
+    g.add_argument("--drift-hz-s", type=float, metavar="HZ/S",
+                   help=t("carrier drift, Hz per second"))
+    g.add_argument("--seed", type=int, metavar="N",
+                   help=t("noise seed (default 1): the same seed repeats the same noise"))
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pp = sub.add_parser("probe", parents=[lang_parent],
@@ -576,7 +633,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help=t("subtract our own command -> RF delay (see bench-tx)"))
     pd.set_defaults(func=cmd_latency)
 
-    pg = sub.add_parser("gen", parents=[lang_parent, vtx_parent],
+    pg = sub.add_parser("gen", parents=[lang_parent, vtx_parent, file_parent],
                         help=t("Generate IQ into a file (no hardware)"))
     pg.add_argument("--pattern", default="color_bars", choices=list_all_patterns())
     pg.add_argument("--standard", default="PAL50")
@@ -585,7 +642,7 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--out", default="out.iq")
     pg.set_defaults(func=cmd_gen)
 
-    pt = sub.add_parser("tx", parents=[lang_parent, fw_parent, vtx_parent],
+    pt = sub.add_parser("tx", parents=[lang_parent, fw_parent, vtx_parent, file_parent],
                         help=t("Transmit (Pluto/HackRF/file/null) or run a scenario"))
     pt.add_argument("--backend", default="null",
                     choices=["pluto", "hackrf", "soapy", "file", "null"])

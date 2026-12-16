@@ -195,6 +195,21 @@ def would_alias(pattern: str, std: VideoStandard, fs: float, deviation_pp_hz: fl
     return bool(peak > _ALIAS_LIMIT_REL * fs), peak
 
 
+def check_offset_aliasing(patterns: Sequence[str], std: VideoStandard, fs: float,
+                          deviation_pp_hz: float, offset_hz: float,
+                          vtx: VtxEffects = IDEAL) -> None:
+    """Warn if a carrier offset applied AFTER generation folds the signal over.
+
+    The generators check the signal they make; an offset added on the way into a
+    file comes later. Silent when the signal folds without it — that warning has
+    already been given.
+    """
+    for pattern in patterns:
+        aliases, peak = would_alias(pattern, std, fs, deviation_pp_hz, offset_hz, vtx)
+        if aliases and not would_alias(pattern, std, fs, deviation_pp_hz, 0.0, vtx)[0]:
+            _warn_aliasing(pattern, peak, fs, stacklevel=2)
+
+
 def generate_frame_iq(
     pattern: str,
     std: VideoStandard,

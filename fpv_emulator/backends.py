@@ -20,6 +20,7 @@ import numpy as np
 from . import firmware as firmware_mod
 from . import iio_host
 from .i18n import t
+from .iqfile import FileOptions, write_iq
 
 
 @dataclass
@@ -46,6 +47,9 @@ class BaseSink(ABC):
         # Error channel: a background TX thread (or a swallowed teardown failure)
         # stores its exception here so the caller can notice that the RF is gone.
         self._error: Optional[BaseException] = None
+        # Set by the scenario engine: lets a sink whose start() takes long (writing
+        # a file of many seconds) notice that Stop was pressed.
+        self.stop_requested: Optional[threading.Event] = None
 
     @property
     def running(self) -> bool:
@@ -1016,23 +1020,24 @@ class FileSink(BaseSink):
     """Write the cyclic buffer to a file instead of the air.
 
     The ``.iq`` format is interleaved int16 (I,Q,I,Q...), compatible with GNU
-    Radio / inspectrum. The ``.npy`` format is complex64 numpy.
+    Radio / inspectrum. The ``.npy`` format is complex64 numpy. ``options`` adds
+    noise, a carrier offset and a length — see iqfile.py.
     """
 
-    def __init__(self, cfg: TxConfig, path: str):
+    def __init__(self, cfg: TxConfig, path: str, options: FileOptions = FileOptions()):
         super().__init__(cfg)
         self.path = path
+        self.options = options
         self._last: Optional[np.ndarray] = None
 
     def _write(self, iq_int16: np.ndarray) -> None:
-        os.makedirs(os.path.dirname(os.path.abspath(self.path)) or ".", exist_ok=True)
-        if self.path.endswith(".npy"):
-            np.save(self.path, iq_int16.astype(np.complex64))
-        else:
-            inter = np.empty(iq_int16.size * 2, dtype=np.int16)
-            inter[0::2] = iq_int16.real.astype(np.int16)
-            inter[1::2] = iq_int16.imag.astype(np.int16)
-            inter.tofile(self.path)
+        # A sweep with pauses starts the same buffer on every hop. The file would
+        # come out the same each time, and a long noisy one takes seconds to make.
+        if iq_int16 is self._last and os.path.exists(self.path):
+            return
+        stop = self.stop_requested
+        write_iq(self.path, iq_int16, self.cfg.fs, self.options,
+                 should_stop=stop.is_set if stop is not None else lambda: False)
         self._last = iq_int16
 
     def start(self, iq_int16: np.ndarray) -> None:
@@ -1084,8 +1089,15 @@ def soapy_enumerate() -> list:
         return []
 
 
-def make_sink(kind: str, cfg: TxConfig, file_path: Optional[str] = None) -> BaseSink:
+def make_sink(kind: str, cfg: TxConfig, file_path: Optional[str] = None,
+              file_options: FileOptions = FileOptions()) -> BaseSink:
     kind = kind.lower()
+    if file_options.active and kind != "file":
+        # A scenario may carry a file: block and still be run on air. That is fine,
+        # as long as nobody takes the clean signal for the noisy one it describes.
+        warnings.warn(
+            t("Noise, carrier offset and length apply to backend=file only — "
+              "backend={kind} gets the clean signal.", kind=kind), stacklevel=2)
     if kind == "pluto":
         return PlutoSink(cfg)
     if kind == "hackrf":
@@ -1093,7 +1105,7 @@ def make_sink(kind: str, cfg: TxConfig, file_path: Optional[str] = None) -> Base
     if kind == "soapy":
         return SoapySink(cfg)
     if kind == "file":
-        return FileSink(cfg, file_path or "out.iq")
+        return FileSink(cfg, file_path or "out.iq", file_options)
     if kind == "null":
         return NullSink(cfg)
     raise ValueError(

@@ -18,7 +18,7 @@ QtCore = pytest.importorskip("PySide6.QtCore")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
 from fpv_emulator.i18n import get_language, set_language, t
-from gui.app import MainWindow, _as_bool
+from gui.app import MainWindow, _as_bool, _SettingsColumn
 
 
 @pytest.fixture(scope="module")
@@ -408,3 +408,69 @@ def test_ac_coupling_is_locked_on_air_and_in_a_scenario(qt_app, settings):
     w._set_running(False)
     w.cb_mode.setCurrentIndex(1)
     assert not w.sp_ac.isEnabled()
+
+
+# ------------------------------- file output --------------------------------
+def test_the_file_options_survive_a_restart(qt_app, settings):
+    w = _window(settings)
+    w.cb_backend.setCurrentText("file")
+    assert w._current_file() == {"seconds": 0.0, "cnr_db": None, "cfo_hz": 0.0,
+                                 "drift_hz_s": 0.0}, "the file must start out clean"
+    w.chk_noise.setChecked(True)
+    w.sp_cnr.setValue(-3.0)
+    w.sp_cfo.setValue(-50.0)
+    w.sp_drift.setValue(1.5)
+    w.sp_seconds.setValue(2.0)
+    w._save_state()
+    assert _window(settings)._current_file() == {
+        "seconds": 2.0, "cnr_db": -3.0, "cfo_hz": -50e3, "drift_hz_s": 1500.0}
+
+
+def test_the_file_options_belong_to_the_file_backend(qt_app, settings):
+    """On a board they can do nothing, so they must neither show nor be passed on."""
+    w = _window(settings)
+    w.cb_backend.setCurrentText("file")
+    w.chk_noise.setChecked(True)
+    assert not w.gb_file.isHidden()
+    assert "CNR 20 dB" in w.lbl_read.text()
+    assert w._build_scenario()["file"]["cnr_db"] == 20.0
+    w.cb_backend.setCurrentText("pluto")
+    assert w.gb_file.isHidden()
+    assert "CNR" not in w.lbl_read.text()
+    assert "file" not in w._build_scenario()
+
+
+def test_the_sink_gets_the_options(qt_app, settings, tmp_path):
+    w = _window(settings)
+    w.cb_backend.setCurrentText("file")
+    w.ed_file.setText(str(tmp_path / "a.iq"))
+    w.chk_noise.setChecked(True)
+    w.sp_cnr.setValue(7.0)
+    assert w._make_sink(20e6, w._build_scenario()).options.cnr_db == 7.0
+
+
+def test_start_is_on_screen_however_low_the_window(qt_app, settings):
+    """The settings scroll; what is used during a run must not scroll away."""
+    w = _window(settings)
+    w.cb_backend.setCurrentText("file")
+    assert w.minimumSizeHint().height() < 700
+    column = w.findChild(_SettingsColumn)
+    assert column.isAncestorOf(w.sp_cnr) and column.isAncestorOf(w.cb_backend)
+    for control in (w.btn_start, w.btn_stop, w.cb_mode, w.sl_gain):
+        assert not column.isAncestorOf(control)
+
+
+def test_the_window_opens_tall_enough_if_the_screen_is(qt_app, settings):
+    w = _window(settings)
+    full = w.opening_size(QtCore.QSize(3840, 2160)).height()
+    assert full >= w.sizeHint().height() > 700
+    assert w.opening_size(QtCore.QSize(1366, 768)).height() <= 768
+
+
+def test_building_the_window_raises_nothing_in_a_slot(qt_app, settings, monkeypatch):
+    """Qt swallows an exception in a slot: it goes to stderr and the window still
+    opens, so a widget that fires before the next one exists passes unnoticed."""
+    caught = []
+    monkeypatch.setattr(sys, "excepthook", lambda kind, exc, tb: caught.append(exc))
+    _window(settings)
+    assert caught == []

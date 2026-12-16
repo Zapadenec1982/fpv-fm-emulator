@@ -183,6 +183,7 @@ class ScenarioRunner:
     # -- dispatch -----------------------------------------------------------
     def run(self, scenario: dict, stop: Optional[threading.Event] = None) -> None:
         stop = stop or threading.Event()
+        self.sink.stop_requested = stop
         stype = str(scenario.get("type", "static")).lower()
         sp = SignalParams.from_dict(scenario.get("signal"))
         self._emit("start", scenario=t(scenario.get("name", stype)), type=stype)

@@ -18,7 +18,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.7.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.7.0.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.8.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.8.0.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -74,6 +74,7 @@ fpv_emulator/
   vtx.py          what a real transmitter does to the video (AC coupling); off by default
   fm.py           FM modulation baseband → IQ, conversion to int16
   signal_gen.py   video+FM → frame (cyclic) IQ; multi-drone
+  iqfile.py       IQ into a file: noise at a given CNR, carrier offset and drift, length
   backends.py     IQ sinks: Pluto (pyadi-iio) | HackRF (libhackrf) | soapy (Lime/BladeRF/…) | file | null
   hackrf.py       HackRF One through libhackrf (ctypes) + its probe
   scenarios.py    scenario engine (static/sweep+pause/power_ramp/multi_drone), live power
@@ -92,7 +93,7 @@ scripts/probe_pluto.py   standalone hardware probe
 scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
-tests/            offline core tests (pytest, 290 of them)
+tests/            offline core tests (pytest, 335 of them)
 ```
 
 ---
@@ -160,6 +161,8 @@ It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
 - **Frequency:** band/channel or a manually entered carrier.
 - **Signal:** standard, pattern (preview in color), sample rate, deviation,
   [AC coupling](#transmitter-effects).
+- **File output** (backend `file` only): length, noise, carrier offset and drift —
+  see [Files for weak-signal tests](#files-for-weak-signal-tests).
 - **Power:** slider, 0 dB = maximum, **changes at runtime** while transmitting.
 - **Mode:** manual carrier or a ready-made scenario; Start/Stop; event log with a
   **Verbose** switch — off, a note about how the board had to be configured appears
@@ -169,7 +172,7 @@ It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
 
 **The window reopens where you left it.** Every setting — backend, URI, HackRF serial
 and amplifier, band and channel, carrier, standard, pattern, sample rate, deviation,
-AC coupling, power, firmware profile, mode and language — is saved when you close the window and when you press Start, and
+AC coupling, file output, power, firmware profile, mode and language — is saved when you close the window and when you press Start, and
 restored on the next launch. The event log is not kept: yesterday's log in a fresh
 window reads as if it belonged to this session. A saved value that no longer exists
 (a renamed pattern, a band removed from `bands.yaml`) is quietly dropped and the
@@ -258,10 +261,49 @@ python -m fpv_emulator.cli tx --backend pluto --scenario static_R1 --ac-tau-ms 1
 
 ---
 
+## Files for weak-signal tests
+
+A file has no radio channel to make it noisy and no receiver to mistune it, so both are
+options. They apply to `gen` and `--backend file` only, never to what a board radiates,
+and are **off by default**: without them the file is one clean frame.
+
+| What | YAML (`file:`) | CLI |
+|---|---|---|
+| Length, s (0 = one frame) | `seconds: 2` | `--seconds 2` |
+| White noise, carrier-to-noise ratio in dB | `cnr_db: 12` | `--cnr-db 12` |
+| Bandwidth the CNR refers to, Hz | `cnr_bw_hz: 17.0e6` (default) | `--cnr-bw-hz 17e6` |
+| Noise seed | `seed: 1` (default) | `--seed 1` |
+| Carrier offset, Hz | `cfo_hz: -50.0e3` | `--cfo-hz -50e3` |
+| Carrier drift, Hz per second | `drift_hz_s: 2.0e3` | `--drift-hz-s 2e3` |
+
+A run in 1 dB steps:
+
+```bash
+for cnr in $(seq 5 15); do python -m fpv_emulator.cli gen --seconds 2 --cnr-db $cnr --out cnr_$cnr.iq; done
+```
+
+- **The CNR is quoted in 17 MHz**, the width of this FM video and the reference OnAir-SDR
+  uses. The noise itself is white across the whole file, so one CNR means the same noise
+  density at any sample rate. To compare with a tool that uses another bandwidth, set
+  `cnr_bw_hz` or use the C/N0 that `gen` prints.
+- The same seed repeats the same noise. Near the threshold one seed is not enough: use
+  several and count.
+- Carrier and noise are scaled down **together** to fit 16 bits, so the carrier in a
+  noisy file is weaker than in a clean one. The ratio is exact, the absolute level is not
+  a power reading.
+- With several drones the "carrier" is their total power.
+- Size: 80 MB per second at 20 MSPS (`.npy` twice that).
+
+For scale: AnalG3N's CVBS decoder, starting cold on PAL50 `color_bars` at 15.36 MSPS
+with three seeds, locks at 11 dB and up, never at 9 dB, and at 10 dB it depends on the seed.
+
+---
+
 ## Scenarios (YAML)
 
 A common `signal:` block (standard, pattern, sample_rate, deviation_pp_hz, gain_db, and
-the optional [transmitter effects](#transmitter-effects)), then a block per type. Examples are in `config/scenarios/`.
+the optional [transmitter effects](#transmitter-effects)), then a block per type. An
+optional `file:` block holds the [file options](#files-for-weak-signal-tests). Examples are in `config/scenarios/`.
 
 | Type | Purpose |
 |-----|-------------|
@@ -378,7 +420,7 @@ with the `--backend` flag (CLI) or in the GUI.
 | `pluto` | ADALM-Pluto / Pluto+ | native (pyadi-iio/libiio), cyclic buffer inside the device |
 | `hackrf` | **HackRF One** | native (libhackrf, no SoapySDR); the host loops the frame |
 | `soapy` | **LimeSDR, BladeRF, USRP**, Pluto, HackRF and others | via SoapySDR; the host streams the frame continuously. For a HackRF, `hackrf` needs no SoapySDR |
-| `file` | any (offline) | IQ written to `.iq`/`.npy` |
+| `file` | any (offline) | IQ written to `.iq`/`.npy`, optionally [with noise and a carrier offset](#files-for-weak-signal-tests) |
 | `null` | — | dry run without going on air |
 
 SoapySDR examples:
@@ -444,12 +486,13 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-290 offline tests, no hardware required. They cover: band/channel lookup (including
+335 offline tests, no hardware required. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and
 the continuity of the cyclic-buffer seam, multi-drone summation and its carrier
 spacing, the aliasing warnings, the transmitter effects (off means bit-identical, the
-baseline decays with the time constant asked for, the frame still tiles), scenario-engine runs against a recording sink
+baseline decays with the time constant asked for, the frame still tiles), the CNR,
+carrier offset and drift measured back from the files, scenario-engine runs against a recording sink
 (sweep, the RF-off pause, tune-before-start ordering, power ramp, live power),
 IIO-layout detection on boards that rename their devices, the sample-rate path under
 each firmware profile, that `--firmware` actually reaches every device open, that a

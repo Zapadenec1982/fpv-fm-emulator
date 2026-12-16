@@ -15,6 +15,33 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.8.0 — 2026-12-16
+
+### Added
+- **Controlled impairments for files**, all off by default and only for `--backend file`
+  and `gen` — nothing of this goes on air. In a scenario's `file:` block, as CLI flags
+  (with `--scenario` they override the file key by key), and in the GUI's **File
+  output** group, which shows for the `file` backend only.
+  - `cnr_db` — white noise at a given carrier-to-noise ratio. It is quoted in 17 MHz,
+    as in OnAir-SDR; `cnr_bw_hz` changes the bandwidth, `seed` the noise.
+  - `cfo_hz`, `drift_hz_s` — carrier offset and its linear drift. An offset that folds
+    the signal over the edge of the band draws the aliasing warning.
+  - `seconds` — length of the file; until now it was always one frame. Long files are
+    written in blocks, and Stop or a full disk leaves no half-written file behind.
+- Checked: the ratio measured from the files is within 0.05 dB of the one asked for at
+  15.36 and 30.72 MSPS, and the noise after an FM discriminator is within 0.02 dB of
+  theory at 20–30 dB. AnalG3N's CVBS decoder (PAL50 `color_bars`, 15.36 MSPS, three
+  seeds) locks at 11 dB and up, never at 9 dB, and at 10 dB it depends on the seed.
+
+### Changed
+- The GUI's settings scroll when the window is too low for them. Power, mode and
+  Start/Stop stay in place below, and the window opens as tall as the screen allows.
+- `gen` reports a bad value as a message instead of a traceback, and so does `tx` when
+  a file cannot be written.
+- A sweep with pauses into a file writes the (identical) file once, not on every hop.
+
+Without the new options the files are byte-identical to 0.7.0.
+
 ## 0.7.0 — 2026-12-16
 
 ### Added
