@@ -36,6 +36,7 @@ from fpv_emulator.video import (
     list_all_patterns,
     render_pattern_image,
 )
+from fpv_emulator.media import WIDEST_PATTERN, MediaError, first_picture
 from fpv_emulator.vtx import VtxEffects, parse_sound
 
 try:
@@ -99,7 +100,10 @@ class PatternPreview(QtWidgets.QLabel):
         self._scaled_for = QtCore.QSize()
 
     def show_pattern(self, pattern: str):
-        arr = render_pattern_image(pattern, 240, 320)
+        self.show_picture(render_pattern_image(pattern, 240, 320))
+
+    def show_picture(self, arr: np.ndarray):
+        """Luma or RGB, 0..1."""
         img = np.ascontiguousarray((arr * 255).astype(np.uint8))
         if img.ndim == 3:  # RGB (color pattern)
             h, w, _ = img.shape
@@ -144,7 +148,7 @@ _STATE_TYPES = {
     "backend": str, "uri": str, "device": str, "file": str,
     "serial": str, "amp": _as_bool,
     "band": str, "channel": str, "firmware": str, "hw": str,
-    "standard": str, "pattern": str, "mode": str,
+    "standard": str, "pattern": str, "mode": str, "media": str,
     "freq": float, "fs": float, "dev": float, "ac_tau": float,
     "inverted": _as_bool, "preemphasis": _as_bool, "sound": str,
     "noise": _as_bool, "cnr": float, "cfo": float, "drift": float, "seconds": float,
@@ -398,6 +402,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cb_pattern = QtWidgets.QComboBox()
         self.cb_pattern.addItems(list_all_patterns())   # luma + color
         self.cb_pattern.currentTextChanged.connect(self._on_pattern_changed)
+        self.ed_media = QtWidgets.QLineEdit()
+        self.ed_media.setPlaceholderText(t("none — the pattern is shown"))
+        self.ed_media.setClearButtonEnabled(True)
+        self.ed_media.setToolTip(
+            t("An image or a video file shown instead of the pattern (needs ffmpeg). A "
+              "Pluto repeats the first fraction of a second of a video, a HackRF or "
+              "SoapySDR device several seconds, a file holds as much as its length says."))
+        self.ed_media.editingFinished.connect(self._on_media_changed)
+        self.btn_media = QtWidgets.QToolButton()
+        self.btn_media.setText("…")
+        self.btn_media.setToolTip(t("Choose an image or a video file"))
+        self.btn_media.clicked.connect(self._choose_media)
+        media_row = QtWidgets.QHBoxLayout()
+        media_row.addWidget(self.ed_media)
+        media_row.addWidget(self.btn_media)
+        self._media_shown = ""
         self.sp_fs = QtWidgets.QDoubleSpinBox()
         self.sp_fs.setRange(1.0, 61.44)
         self.sp_fs.setDecimals(2)
@@ -442,6 +462,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cb_std.currentIndexChanged.connect(self._update_readouts)
         f.addRow(t("Standard:"), self.cb_std)
         f.addRow(t("Pattern:"), self.cb_pattern)
+        f.addRow(t("Image/video:"), media_row)
         f.addRow(t("Sample rate:"), self.sp_fs)
         f.addRow(t("Deviation:"), self.sp_dev)
         f.addRow(t("AC coupling:"), self.sp_ac)
@@ -571,6 +592,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "hw": self.cb_hw.currentText(),
             "standard": self.cb_std.currentText(),
             "pattern": self.cb_pattern.currentText(),
+            "media": self.ed_media.text().strip(),
             "fs": self.sp_fs.value(),
             "dev": self.sp_dev.value(),
             "ac_tau": self.sp_ac.value(),
@@ -694,6 +716,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cb_mode.setCurrentIndex(i_mode)
 
         self.preview.show_pattern(self.cb_pattern.currentText())
+        self.ed_media.setText(state.get("media") or "")
+        self._on_media_changed()
 
     def _on_firmware_changed(self, index: int):
         key = self.cb_fw.itemData(index) or AUTO
@@ -735,6 +759,29 @@ class MainWindow(QtWidgets.QMainWindow):
             self.sp_freq.blockSignals(False)
             self._update_readouts()
 
+    def _choose_media(self):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, t("Choose an image or a video file"),
+            os.path.dirname(self.ed_media.text().strip()))
+        if path:
+            self.ed_media.setText(path)
+            self._on_media_changed()
+
+    def _on_media_changed(self):
+        """Show the first picture of the file, or the pattern again once it is cleared."""
+        path = self.ed_media.text().strip()
+        if path == self._media_shown:
+            return                          # the field only lost the focus
+        self._media_shown = path
+        self.preview.show_pattern(self.cb_pattern.currentText())
+        if path:
+            try:
+                self.preview.show_picture(first_picture(path))
+            except (MediaError, OSError) as exc:
+                self._log(t("[WARN] {msg}", msg=exc))
+        self._sync_burst()
+        self._update_readouts()
+
     def _on_pattern_changed(self, pattern: str):
         self.preview.show_pattern(pattern)
         # never touch fs while transmitting: sp_fs is disabled, but setValue() would
@@ -755,11 +802,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _sync_burst(self):
         """«Color burst» is meaningless for color patterns — they always carry it."""
-        color = is_color_pattern(self.cb_pattern.currentText())
-        usable = (self.thread is None
-                  and self.cb_mode.currentData() is None
-                  and not color)
-        self.chk_burst.setEnabled(usable)
+        media = bool(self.ed_media.text().strip())      # shown in colour, pattern or not
+        color = media or is_color_pattern(self.cb_pattern.currentText())
+        manual = self.thread is None and self.cb_mode.currentData() is None
+        self.chk_burst.setEnabled(manual and not color)
+        if media:
+            self.cb_pattern.setEnabled(False)
+        elif manual:
+            self.cb_pattern.setEnabled(True)
         self.chk_burst.setToolTip(
             t("Color patterns always transmit the burst and the chroma subcarrier — "
               "this switch only affects black-and-white patterns.") if color else "")
@@ -772,6 +822,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "deviation_pp_hz": self.sp_dev.value() * 1e6,
             "gain_db": float(self.sl_gain.value()),
             "color_burst": self.chk_burst.isChecked(),
+            "media": self.ed_media.text().strip() or None,
             **self._current_vtx().to_dict(),
         }
 
@@ -856,6 +907,9 @@ class MainWindow(QtWidgets.QMainWindow):
             "freq_hz": None,
         }
         view["alias_patterns"] = [view["pattern"]]
+        if sig.get("media"):
+            view["pattern"] = os.path.basename(str(sig["media"]))
+            view["alias_patterns"] = [WIDEST_PATTERN]
         if stype == "multi_drone":
             drones = cfg.get("drones") or []
             if drones:
@@ -887,6 +941,8 @@ class MainWindow(QtWidgets.QMainWindow):
         head: list[str] = []
         offsets: list[float] = []
         chan = None
+        media = (self.ed_media.text().strip() if scen is None
+                 else (scen.get("signal") or {}).get("media"))
         if scen is None:
             std_name = self.cb_std.currentText()
             pattern = self.cb_pattern.currentText()
@@ -895,6 +951,9 @@ class MainWindow(QtWidgets.QMainWindow):
             vtx = self._current_vtx()
             freq = self.sp_freq.value() * 1e6
             alias_patterns = [pattern]
+            if media:
+                alias_patterns = [WIDEST_PATTERN]
+                head.append(t("Picture:     {file}", file=os.path.basename(media)))
         else:
             view = self._scenario_view(scen)
             std_name = view["standard"]
@@ -941,9 +1000,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if scen is not None:
             lines.append(t("Signal:      {std} · {pattern} · deviation {dev} MHz pp",
                            std=std.name, pattern=pattern, dev=f"{dev/1e6:.2f}"))
+        ms = f"{std.loop_period_s*1e3:.1f}"
         lines += [
+            # how much of a video goes into the buffer is known only once it is rendered
+            t("Frame:       {n} samples · {ms} ms", n=n, ms=ms) if media else
             t("Frame:       {n} samples · {ms} ms · buffer ~{mb} MB",
-              n=n, ms=f"{std.loop_period_s*1e3:.1f}", mb=f"{mb:.2f}"),
+              n=n, ms=ms, mb=f"{mb:.2f}"),
             t("Occupied bandwidth ~{bw} MHz (fs={fs} MSPS){alias}",
               bw=f"{bw/1e6:.1f}", fs=f"{fs/1e6:.1f}", alias=alias),
             t("Line rate:   {khz} kHz", khz=f"{std.line_rate_hz/1e3:.2f}"),
@@ -988,7 +1050,9 @@ class MainWindow(QtWidgets.QMainWindow):
         std = get_standard(str(sig.get("standard", self.cb_std.currentText())))
         drones = ((scenario or {}).get("multi_drone") or {}).get("drones") or []
         offsets = [float(d.get("offset_mhz", 0.0)) * 1e6 for d in drones]
-        pats = [str(d.get("pattern", "")) for d in drones] or                [str(sig.get("pattern", self.cb_pattern.currentText()))]
+        pats = ([str(d.get("pattern", "")) for d in drones]
+                or [WIDEST_PATTERN if sig.get("media")
+                    else str(sig.get("pattern", self.cb_pattern.currentText()))])
         vtx = self._current_vtx() if scenario is None else VtxEffects.from_dict(sig)
         return required_rf_bandwidth_hz(dev, video_bandwidth_hz(pats, std, vtx), offsets, fs)
 
@@ -1241,7 +1305,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # in scenario mode the YAML file owns the whole Signal group
         manual_signal = (not running) and (not scenario_mode)
         for w in (self.cb_std, self.cb_pattern, self.sp_fs, self.sp_dev, self.sp_ac,
-                  self.cb_sound, self.chk_inverted, self.chk_preemphasis):
+                  self.cb_sound, self.chk_inverted, self.chk_preemphasis,
+                  self.ed_media, self.btn_media):
             w.setEnabled(manual_signal)
         self.gb_file.setEnabled(manual_signal)      # the scenario's file: block rules
         self.gb_sig.setToolTip(

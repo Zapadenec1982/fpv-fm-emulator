@@ -512,3 +512,56 @@ def test_an_interlaced_standard_is_described_by_its_real_buffer(qt_app, settings
     assert w._current_signal()["standard"] == "PAL625"
     w._save_state()
     assert _window(settings).cb_std.currentText() == "PAL625"
+
+
+# ------------------------------ image or video -------------------------------
+def test_a_picture_file_replaces_the_pattern_and_survives_a_restart(qt_app, settings,
+                                                                    monkeypatch):
+    import numpy as np
+
+    import gui.app as app
+    asked = []
+
+    def first(path):
+        asked.append(path)
+        return np.ones((240, 320, 3))
+    monkeypatch.setattr(app, "first_picture", first)
+    w = _window(settings)
+    assert w._current_signal()["media"] is None
+    w.ed_media.setText("/clips/flight.mp4")
+    w.ed_media.editingFinished.emit()
+    w.ed_media.editingFinished.emit()               # the focus leaves the field once more
+    assert asked == ["/clips/flight.mp4"], "ffmpeg is started once per file"
+    assert w._current_signal()["media"] == "/clips/flight.mp4"
+    assert "flight.mp4" in w.lbl_read.text()
+    assert "1.60" not in w.lbl_read.text(), "the buffer of a video is not one frame"
+    assert not w.cb_pattern.isEnabled() and not w.chk_burst.isEnabled()
+    w._save_state()
+    again = _window(settings)
+    assert again.ed_media.text() == "/clips/flight.mp4" and len(asked) == 2
+    assert not again.cb_pattern.isEnabled()
+    again._set_running(True)
+    assert not again.ed_media.isEnabled() and not again.btn_media.isEnabled()
+    again._set_running(False)
+    assert again.ed_media.isEnabled() and not again.cb_pattern.isEnabled()
+    again.ed_media.clear()
+    again.ed_media.editingFinished.emit()
+    assert again._current_signal()["media"] is None
+    assert again.cb_pattern.isEnabled()
+
+
+def test_a_picture_file_that_is_gone_is_said_in_the_log(qt_app, settings):
+    w = _window(settings)
+    w.ed_media.setText("/nowhere/flight.mp4")
+    w.ed_media.editingFinished.emit()
+    log = w.log.toPlainText()
+    assert "flight.mp4" in log or "ffmpeg" in log
+
+
+def test_the_filter_is_as_wide_as_a_colour_picture_needs(qt_app, settings):
+    w = _window(settings)
+    w.cb_pattern.setCurrentText("black")
+    w.sp_fs.setValue(40.0)
+    narrow = w._rf_bw_for(w._build_scenario(), 40e6)
+    w.ed_media.setText("flight.mp4")
+    assert w._rf_bw_for(w._build_scenario(), 40e6) > narrow + 5e6

@@ -10,10 +10,11 @@ Without options the file is one frame, exactly as the cyclic buffer holds it.
 """
 from __future__ import annotations
 
+import itertools
 import math
 import os
 from dataclasses import dataclass, fields
-from typing import Any, Callable, Iterator, List, Mapping, Optional
+from typing import Any, Callable, Iterable, Iterator, List, Mapping, Optional, Union
 
 import numpy as np
 
@@ -127,12 +128,40 @@ class FileOptions:
         return out
 
 
-def blocks(frame: np.ndarray, fs: float, opt: FileOptions) -> Iterator[np.ndarray]:
-    """The file's samples as int16 (n, 2) arrays, the frame repeated as needed.
+class _Reader:
+    """Samples in order from an endless stream of arrays of any length."""
 
-    ``frame`` is what to_int16_iq() returns: integers in a complex64. "Carrier" is
-    its mean power, which for several drones means all of them together.
+    def __init__(self, chunks: Iterable[np.ndarray]):
+        self._chunks, self._rest = iter(chunks), np.empty(0, np.complex64)
+
+    def take(self, n: int) -> np.ndarray:
+        parts = [self._rest]
+        while sum(p.size for p in parts) < n:
+            parts.append(next(self._chunks))
+        x = np.concatenate(parts)
+        self._rest = x[n:]
+        return x[:n]
+
+
+def blocks(source: Union[np.ndarray, Iterable[np.ndarray]], fs: float,
+           opt: FileOptions) -> Iterator[np.ndarray]:
+    """The file's samples as int16 (n, 2) arrays.
+
+    ``source`` is what to_int16_iq() returns, integers in a complex64: one frame, which
+    is repeated as needed, or an endless series of them (a video; then ``opt`` has to say
+    how long the file is). "Carrier" is its mean power, which for several drones means
+    all of them together; a series is taken to be one FM carrier, all of it as strong as
+    its beginning.
     """
+    stream = None
+    if isinstance(source, np.ndarray):
+        frame = source
+    else:
+        if not opt.seconds:
+            raise ValueError("an endless signal needs a length")
+        chunks = iter(source)
+        frame = next(chunks)
+        stream = _Reader(itertools.chain([frame], chunks))
     total = opt.n_samples(frame.size, fs)
     peak = float(np.abs(frame).max()) if frame.size else 0.0
     sigma, rng = 0.0, None
@@ -148,7 +177,7 @@ def blocks(frame: np.ndarray, fs: float, opt: FileOptions) -> Iterator[np.ndarra
 
     for start in range(0, total, _BLOCK):
         n = np.arange(start, min(start + _BLOCK, total))
-        x = frame[n % frame.size]
+        x = frame[n % frame.size] if stream is None else stream.take(n.size)
         if moving:
             sec = n / fs
             # in cycles, wrapped before the exponent so a long file keeps its precision
@@ -161,9 +190,10 @@ def blocks(frame: np.ndarray, fs: float, opt: FileOptions) -> Iterator[np.ndarra
         yield np.clip(np.round(iq), -_INT16_MAX - 1, _INT16_MAX).astype(np.int16)
 
 
-def write_iq(path: str, frame: np.ndarray, fs: float, opt: FileOptions = FileOptions(),
+def write_iq(path: str, source: Union[np.ndarray, Iterable[np.ndarray]], fs: float,
+             opt: FileOptions = FileOptions(),
              should_stop: Callable[[], bool] = lambda: False) -> int:
-    """Write the frame to ``path`` and return the number of samples in the file.
+    """Write the signal (see blocks()) to ``path``; returns the samples in the file.
 
     ``.npy`` is complex64 for numpy; anything else is interleaved int16 (I,Q,I,Q…).
     The data goes to ``path + '.part'`` first, so a run that is stopped or fails
@@ -171,7 +201,7 @@ def write_iq(path: str, frame: np.ndarray, fs: float, opt: FileOptions = FileOpt
     """
     folder = os.path.dirname(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
-    total = opt.n_samples(frame.size, fs)
+    total = opt.n_samples(source.size if isinstance(source, np.ndarray) else 0, fs)
     npy = path.endswith(".npy")
     part = path + ".part"
     try:
@@ -179,7 +209,7 @@ def write_iq(path: str, frame: np.ndarray, fs: float, opt: FileOptions = FileOpt
             if npy:
                 header = np.lib.format.header_data_from_array_1_0(np.empty(0, np.complex64))
                 np.lib.format.write_array_header_1_0(fh, {**header, "shape": (total,)})
-            for iq in blocks(frame, fs, opt):
+            for iq in blocks(source, fs, opt):
                 if should_stop():
                     raise WriteCancelled(t("Stopped before the file was complete — "
                                            "nothing was written to {path}", path=path))

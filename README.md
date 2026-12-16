@@ -18,7 +18,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.10.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.10.0.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.11.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.0.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -73,6 +73,7 @@ fpv_emulator/
   video.py        composite video (PAL50/NTSC60), luma + color patterns, chroma
   vtx.py          what a real transmitter does to the video (AC coupling, sound…); off by default
   interlace.py    interlaced 625/50 and 525/59.94 with exact broadcast timing
+  media.py        an image or a video file as the picture (decoded by an external ffmpeg)
   fm.py           FM modulation baseband → IQ, conversion to int16
   signal_gen.py   video+FM → frame (cyclic) IQ; multi-drone
   iqfile.py       IQ into a file: noise at a given CNR, carrier offset and drift, length
@@ -94,7 +95,7 @@ scripts/probe_pluto.py   standalone hardware probe
 scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
-tests/            offline core tests (pytest, 419 of them)
+tests/            offline core tests (pytest, 476 of them)
 ```
 
 ---
@@ -160,7 +161,8 @@ It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
   on to 7250 MHz; with `pluto` the HackRF fields are locked and the usual 61.44 MSPS,
   −89 dB and 6000 MHz apply.
 - **Frequency:** band/channel or a manually entered carrier.
-- **Signal:** standard, pattern (preview in color), sample rate, deviation,
+- **Signal:** standard, pattern (preview in color) or
+  [an image or a video file](#image-or-video-instead-of-the-pattern), sample rate, deviation,
   [AC coupling, sound subcarrier, inverted video, pre-emphasis](#transmitter-effects).
 - **File output** (backend `file` only): length, noise, carrier offset and drift —
   see [Files for weak-signal tests](#files-for-weak-signal-tests).
@@ -172,7 +174,7 @@ It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
   English and Ukrainian.
 
 **The window reopens where you left it.** Every setting — backend, URI, HackRF serial
-and amplifier, band and channel, carrier, standard, pattern, sample rate, deviation,
+and amplifier, band and channel, carrier, standard, pattern, image or video file, sample rate, deviation,
 transmitter effects, file output, power, firmware profile, mode and language — is saved when you close the window and when you press Start, and
 restored on the next launch. The event log is not kept: yesterday's log in a fresh
 window reads as if it belonged to this session. A saved value that no longer exists
@@ -321,6 +323,45 @@ A flag overrides the scenario file either way: `--no-inverted`, `--no-preemphasi
 
 ---
 
+## Image or video instead of the pattern
+
+Any file that [ffmpeg](https://ffmpeg.org) can read is shown instead of the test pattern,
+in color and with every other option still available. It is off by default and needs
+`ffmpeg` on the PATH (Windows: `winget install ffmpeg`, Linux: `apt install ffmpeg`).
+
+| YAML (`signal:`) | CLI (`gen`, `tx`) | GUI |
+|---|---|---|
+| `media: flight.mp4` | `--media flight.mp4` | **Image/video** |
+
+```bash
+python -m fpv_emulator.cli gen --standard PAL625 --media flight.mp4 --seconds 10 --out flight.iq
+python -m fpv_emulator.cli tx --backend hackrf --channel R1 --media flight.mp4
+```
+
+A relative name in a scenario is looked for next to the scenario file. The picture keeps
+its shape: what is not 4:3 gets black bars. The sound of the video is not used.
+
+**An image** works on every backend exactly like a pattern. **A video** is limited by who
+repeats the signal:
+
+| Backend | How much of the video goes out, at 20 MSPS |
+|---|---|
+| `pluto` | the first ~0.2 s, over and over: the board repeats its own buffer, 16 MB at most |
+| `hackrf` | the first ~12.8 s, over and over, from 512 MB of this computer's memory |
+| `soapy` | the first ~6.4 s, the same way |
+| `file`, `gen` | as long as `--seconds` asks, the video starting again when it ends; without `--seconds`, the same short loop as for a Pluto |
+
+Only the picture jumps where the buffer starts again; the sync, the subcarrier and the
+carrier phase run on. The log says how many seconds went into the buffer.
+
+A video is rendered before it goes on the air, not while it plays, because that takes
+longer than the video itself on an ordinary computer: 12.8 s of PAL50 took 13 s on a fast
+16-thread desktop, and the interlaced standards take about twice as long. **The video path of
+`hackrf` and `soapy` was checked only against simulated devices, not on the air.**
+`multi_drone` shows patterns only.
+
+---
+
 ## Files for weak-signal tests
 
 A file has no radio channel to make it noisy and no receiver to mistune it, so both are
@@ -362,7 +403,8 @@ with three seeds, locks at 11 dB and up, never at 9 dB, and at 10 dB it depends 
 ## Scenarios (YAML)
 
 A common `signal:` block (standard, pattern, sample_rate, deviation_pp_hz, gain_db, and
-the optional [transmitter effects](#transmitter-effects)), then a block per type. An
+the optional [`media`](#image-or-video-instead-of-the-pattern) and
+[transmitter effects](#transmitter-effects)), then a block per type. An
 optional `file:` block holds the [file options](#files-for-weak-signal-tests). Examples are in `config/scenarios/`.
 
 | Type | Purpose |
@@ -547,13 +589,14 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-419 offline tests, no hardware required; nine of them need an external decoder and are
-skipped without it (below). They cover: band/channel lookup (including
+476 offline tests, no hardware required; ten of them need an external decoder (below) and
+ten need ffmpeg, and they are skipped without it. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and
 the continuity of the cyclic-buffer seam, multi-drone summation and its carrier
 spacing, the aliasing warnings, the transmitter effects (off means bit-identical, the
-baseline decays with the time constant asked for, the frame still tiles), the CNR,
+baseline decays with the time constant asked for, the frame still tiles), an image or a
+video as the picture (every field shows its own moment, no seam between frames), the CNR,
 carrier offset and drift measured back from the files, the interlaced standards (every
 pulse, the 25 Hz offset, the burst sequence, the seam of the loop), that the default
 signal is still that of v0.6.3, scenario-engine runs against a recording sink
@@ -588,7 +631,7 @@ Then, from this project's folder:
 FPV_CVBS_REPLAY=/path/to/AnalG3N/sdr/cvbs/cvbs_replay python -m pytest tests/test_decoder_loop.py
 ```
 
-Three more tests give the interlaced standards to the receiver of
+Four more tests give the interlaced standards, one of them showing a video file, to the receiver of
 [OnAir-SDR](https://github.com/adswill/OnAir-SDR) (also GPL-3), `tools/atvtool.cpp`, found
 through `FPV_ATVTOOL` or the PATH. Its project has no build target for that tool (checked
 at commit `d751df2`), so it has to be linked by hand.

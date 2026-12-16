@@ -10,10 +10,11 @@ For the scenario schema (YAML) see config/scenarios/*.yaml and the README.
 from __future__ import annotations
 
 import math
+import os
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -22,9 +23,9 @@ from .bands import BandTable
 from .config import clamp_gain
 from .fm import to_int16_iq
 from .i18n import t
+from .media import MediaSignal
 from .signal_gen import (
     DroneSpec,
-    FrameSignal,
     generate_frame_iq,
     generate_multi_drone_iq,
 )
@@ -45,6 +46,7 @@ class SignalParams:
     gain_db: float = -10.0
     color_burst: bool = False
     vtx: VtxEffects = VtxEffects()  # transmitter effects, none by default
+    media: Optional[str] = None     # image or video file shown instead of the pattern
 
     @classmethod
     def from_dict(cls, d: dict) -> "SignalParams":
@@ -59,6 +61,7 @@ class SignalParams:
             gain_db=clamp_gain(-10.0 if gain is None else gain),
             color_burst=bool(d.get("color_burst", False)),
             vtx=VtxEffects.from_dict(d),
+            media=d.get("media") or None,
         )
 
 
@@ -125,12 +128,24 @@ class ScenarioRunner:
             time.sleep(min(self.sleep_slice_s, max(0.0, end - time.monotonic())))
         return not stop.is_set()
 
-    def _build_frame(self, sp: SignalParams) -> FrameSignal:
+    def _build_buffer(self, sp: SignalParams, stop: threading.Event) -> Tuple[Any, float]:
+        """(what the sink's start() takes, occupied bandwidth in Hz). The buffer is None
+        if Stop came while a video was being rendered."""
         std = get_standard(sp.standard)
-        return generate_frame_iq(
-            sp.pattern, std, sp.sample_rate, sp.deviation_pp_hz,
-            color_burst=sp.color_burst, vtx=sp.vtx
-        )
+        if not sp.media:
+            frame = generate_frame_iq(
+                sp.pattern, std, sp.sample_rate, sp.deviation_pp_hz,
+                color_burst=sp.color_burst, vtx=sp.vtx
+            )
+            return to_int16_iq(frame.iq), frame.occupied_bw_hz
+        name = os.path.basename(sp.media)
+        self._emit("media", file=name)
+        signal = MediaSignal(sp.media, std, sp.sample_rate, sp.deviation_pp_hz, sp.vtx)
+        buf = self.sink.prepare(signal)
+        if stop.is_set():
+            return None, signal.occupied_bw_hz
+        self._emit("media", file=name, still=signal.still, seconds=signal.buffered_s)
+        return buf, signal.occupied_bw_hz
 
     def _resolve_channels(self, cfg: dict) -> List["ChannelRef"]:
         """Extract the (name, freq_hz) list from a sweep config."""
@@ -206,12 +221,14 @@ class ScenarioRunner:
     def _run_static(self, scenario: dict, sp: SignalParams, stop: threading.Event) -> None:
         cfg = scenario.get("static", {})
         ref = self._channel_freq(cfg)
-        frame = self._build_frame(sp)
+        buf, bw_hz = self._build_buffer(sp, stop)
+        if buf is None:
+            return
         self.sink.set_freq(ref.freq_hz)
         self.sink.set_gain(sp.gain_db)
-        self.sink.start(to_int16_iq(frame.iq))
+        self.sink.start(buf)
         self._emit("tune", channel=ref.name, freq_mhz=ref.freq_hz / 1e6,
-                   gain_db=sp.gain_db, bw_mhz=frame.occupied_bw_hz / 1e6)
+                   gain_db=sp.gain_db, bw_mhz=bw_hz / 1e6)
         hold = float(cfg.get("hold_s", 0))  # 0 = until stopped
         if hold > 0:
             self._sleep(hold, stop)
@@ -234,8 +251,9 @@ class ScenarioRunner:
         dwell = float(cfg.get("dwell_s", 2.0))     # transmission time on each frequency
         pause = float(cfg.get("pause_s", 0.0))     # silence between frequencies (0 = no pauses)
         loops = int(cfg.get("loops", 0))           # 0 = endless
-        frame = self._build_frame(sp)
-        buf = to_int16_iq(frame.iq)
+        buf, _ = self._build_buffer(sp, stop)
+        if buf is None:
+            return
         self.sink.set_gain(sp.gain_db)
         if pause <= 0:
             # tune BEFORE opening the device: start() opens it at cfg.freq_hz,
@@ -275,9 +293,11 @@ class ScenarioRunner:
         loops = int(cfg.get("loops", 0))
         steps = max(2, int(cfg.get("steps", 40)))
 
-        frame = self._build_frame(sp)
+        buf, _ = self._build_buffer(sp, stop)
+        if buf is None:
+            return
         self.sink.set_freq(ref.freq_hz)
-        self.sink.start(to_int16_iq(frame.iq))
+        self.sink.start(buf)
         self._emit("tune", channel=ref.name, freq_mhz=ref.freq_hz / 1e6)
 
         def ramp(a: float, b: float) -> bool:
@@ -314,6 +334,8 @@ class ScenarioRunner:
         drones_cfg = cfg.get("drones", [])
         if not drones_cfg:
             raise ValueError(t("multi_drone: specify the 'drones' list"))
+        if sp.media:
+            raise ValueError(t("multi_drone shows patterns only, not an image or a video"))
         specs = [
             DroneSpec(
                 pattern=str(d.get("pattern", sp.pattern)),

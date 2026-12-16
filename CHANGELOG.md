@@ -15,6 +15,27 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.11.0 — 2026-12-16
+
+### Added
+- **An image or a video file instead of the test pattern**: `--media FILE` on `gen` and
+  `tx`, `media:` in a scenario's `signal:` block, **Image/video** in the GUI with a preview
+  of the first picture. Off by default. Decoded by an external `ffmpeg`, which has to be on
+  the PATH.
+  - An image is one loop of the signal, on every backend, like a pattern.
+  - Of a video a Pluto repeats what fits its buffer (~0.2 s at 20 MSPS); `hackrf` and
+    `soapy` repeat up to 512 MB of it from the computer's memory (~12.8 s and ~6.4 s); a
+    file gets as much as `--seconds` asks. It is rendered before going on the air.
+  - In the interlaced standards the two fields show two successive moments, as a camera
+    delivers them.
+  - Checked by OnAir-SDR's receiver (NTSC525 from a video file: no bad fields, the colors
+    of the bars within the same limits as for the pattern). The video path of `hackrf` and
+    `soapy` has been run against simulated devices only.
+
+### Changed
+- The generator of `PAL625` and `NTSC525` was reorganized for this. Their composite differs
+  from 0.10.0 by at most 1.2e-7 of its full scale.
+
 ## 0.10.0 — 2026-12-16
 
 ### Added

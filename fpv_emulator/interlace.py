@@ -18,7 +18,9 @@ Only the numbers come from there; the code is this project's own.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Callable, Optional, Tuple
 
 import numpy as np
@@ -106,18 +108,52 @@ def _has_burst(std, frame: int, line: int) -> bool:
     return _pulse_type(std.interlace, 2 * std.total_lines, 2 * (line - 1)) == "line"
 
 
-def _limit_chroma(c: np.ndarray, rate_hz: float) -> np.ndarray:
+def fft_length(n: int) -> int:
+    """The smallest product of 2, 3 and 5 from n up; a large prime factor is slow."""
+    best = 2 ** math.ceil(math.log2(n))
+    for odd in (3 ** a * 5 ** b for a in range(4) for b in range(4)):
+        best = min(best, odd * 2 ** max(0, math.ceil(math.log2(n / odd))))
+    return best
+
+
+def limit_chroma(c: np.ndarray, rate_hz: float) -> np.ndarray:
     """Gaussian low-pass along the rows, as an encoder has before its modulator."""
-    f = np.fft.rfftfreq(2 * c.shape[1], 1.0 / rate_hz)
-    gain = 0.5 ** (0.5 * (f / _CHROMA_BW_HZ) ** 2)
-    padded = np.concatenate([c, c[:, ::-1]], axis=1)    # mirrored: no step at the edges
-    return np.fft.irfft(np.fft.rfft(padded, axis=1) * gain, axis=1)[:, : c.shape[1]]
+    cols = c.shape[1]
+    # Mirrored at both ends, so there is no step at the edges of the picture. 1 us is ten
+    # sigma of the filter; the rest of the padding makes the length quick to transform.
+    margin = min(cols, int(1e-6 * rate_hz) + 1)
+    n = fft_length(cols + 2 * margin)
+    mirror = c[:, ::-1]
+    gap = np.zeros((c.shape[0], n - cols - 2 * margin), c.dtype)
+    padded = np.concatenate([c, mirror[:, :margin], gap, mirror[:, cols - margin:]], axis=1)
+    f = np.fft.rfftfreq(n, 1.0 / rate_hz)
+    gain = (0.5 ** (0.5 * (f / _CHROMA_BW_HZ) ** 2)).astype(c.dtype)
+    return np.fft.irfft(np.fft.rfft(padded, axis=1) * gain, n, axis=1)[:, :cols]
 
 
-def _render_frame(std, fs: float, total: int, frame: int, picture: Picture,
-                  burst: bool) -> np.ndarray:
-    """The samples of one frame of the loop. Frame numbers may go past the loop."""
+@dataclass(frozen=True)
+class _FrameMap:
+    """One frame of the loop without its picture, and where the picture goes.
+
+    Everything here depends on the standard and the rate only. A video needs it 25 times
+    a second with a new picture each time, so it is computed once; see _frame_map().
+    """
+
+    base: np.ndarray        # sync, burst and blanking, volts
+    active: np.ndarray      # samples that carry the picture
+    pixel: np.ndarray       # for each of them, the picture's element on its left...
+    share: np.ndarray       # ...and how much of the next one to take
+    gain_y: np.ndarray      # volts per unit of luma, 0 in the blanking
+    gain_u: np.ndarray      # the same times the subcarrier; None without colour
+    gain_v: np.ndarray
+
+
+# one loop of one standard; about 25 bytes per sample
+@lru_cache(maxsize=4)
+def _frame_map(std, fs: float, frame: int, rows: int, cols: int, colour: bool,
+               burst: bool) -> _FrameMap:
     ilc: Interlace = std.interlace
+    total = loop_samples(std, fs)
     frame_us = std.total_lines * std.line_us
     half_us = std.line_us / 2
     # sample k is at k / total of the loop; the frame owns those from its first instant
@@ -131,7 +167,7 @@ def _render_frame(std, fs: float, total: int, frame: int, picture: Picture,
     def span(a: float, b: float) -> slice:
         """The samples between two instants, us into the frame."""
         lo, hi = np.ceil((np.array([a, b]) - t[0]) / step).astype(int)
-        return slice(max(lo, 0), max(hi, 0))
+        return slice(max(lo, 0), min(max(hi, 0), k.size))
 
     # -- sync: one pulse per line, or per half line around the vertical sync. One more
     # on either side, because an edge belongs partly to the neighbouring frame.
@@ -148,11 +184,8 @@ def _render_frame(std, fs: float, total: int, frame: int, picture: Picture,
                            - _edge(t[s] - t0 - w, ilc.sync_rise_us))
 
     # -- subcarrier: whole cycles per loop, so its phase is exact integer arithmetic
-    luma, u, v = picture
-    colour = u is not None
-    if colour or burst:
-        phase = 2 * np.pi * ((k % total) * ilc.cycles % total) / total
-        sc_sin, sc_cos = np.sin(phase), np.cos(phase)
+    phase = 2 * np.pi * (k * ilc.cycles % total) / total
+    sc_sin, sc_cos = np.sin(phase), np.cos(phase)
     pal = std.name.startswith("PAL")
 
     def v_sign(line: int) -> float:
@@ -172,14 +205,8 @@ def _render_frame(std, fs: float, total: int, frame: int, picture: Picture,
             out[s] += amp * envelope * (np.cos(angle) * sc_sin[s] + np.sin(angle) * sc_cos[s])
 
     # -- picture: even rows of the frame in the first field, odd rows in the second
-    a0 = std.sync_us + std.back_porch_us
-    a1 = std.line_us - std.front_porch_us
-    rows, cols = luma.shape
-    white = std.white_level - std.black_level
-    if colour:
-        rate = cols / ((a1 - a0) * 1e-6)
-        u, v = _limit_chroma(u, rate), _limit_chroma(v, rate)
-    columns = np.arange(cols)
+    a0, a1 = _active_us(std)
+    where, window, left, share, sign = [], [], [], [], []
     for row in range(rows):
         line = ilc.first_line[row % 2] + row // 2
         t0 = (line - 1) * std.line_us
@@ -190,13 +217,53 @@ def _render_frame(std, fs: float, total: int, frame: int, picture: Picture,
             end -= half_us                              # line 623: first half only
         s = span(t0 + begin - ilc.blank_rise_us, t0 + end + ilc.blank_rise_us)
         x = t[s] - t0
-        window = _edge(x - begin, ilc.blank_rise_us) - _edge(x - end, ilc.blank_rise_us)
-        at = (x - a0) / (a1 - a0) * cols - 0.5          # in columns, to a fraction
-        value = std.black_level + white * np.interp(at, columns, luma[row])
-        if colour:
-            value = value + white * (np.interp(at, columns, u[row]) * sc_sin[s]
-                                     + v_sign(line) * np.interp(at, columns, v[row]) * sc_cos[s])
-        out[s] += window * (value - std.blank_level)
+        at = np.clip((x - a0) / (a1 - a0) * cols - 0.5, 0, cols - 1)    # in columns
+        col = np.minimum(at.astype(int), max(cols - 2, 0))
+        where.append(np.arange(s.start, s.stop))
+        window.append(_edge(x - begin, ilc.blank_rise_us) - _edge(x - end, ilc.blank_rise_us))
+        left.append(row * cols + col)
+        share.append(at - col)
+        sign.append(np.full(x.size, v_sign(line)))
+    active, window = np.concatenate(where), np.concatenate(window)
+    out[active] += window * (std.black_level - std.blank_level)
+    gain = window * (std.white_level - std.black_level)
+
+    def keep(x):
+        return x.astype(np.float32)
+    return _FrameMap(
+        base=keep(out), active=active.astype(np.int32),
+        pixel=np.concatenate(left).astype(np.int32), share=keep(np.concatenate(share)),
+        gain_y=keep(gain),
+        gain_u=keep(gain * sc_sin[active]) if colour else None,
+        gain_v=keep(gain * sc_cos[active] * np.concatenate(sign)) if colour else None)
+
+
+def _active_us(std) -> Tuple[float, float]:
+    """Where the picture begins and ends in a line, us from its sync edge."""
+    return std.sync_us + std.back_porch_us, std.line_us - std.front_porch_us
+
+
+def render_frame(std, fs: float, frame: int, picture: Picture, burst: bool) -> np.ndarray:
+    """The samples of one frame, volts (float32). Frame numbers may go past the loop,
+    so a video of any length is render_frame() for 0, 1, 2 and so on."""
+    luma, u, v = picture
+    rows, cols = luma.shape
+    colour = u is not None
+    m = _frame_map(std, fs, frame % std.interlace.frames, rows, cols, colour, burst)
+
+    def sampled(plane: np.ndarray) -> np.ndarray:
+        p = plane.astype(np.float32, copy=False).ravel()
+        left = p[m.pixel]
+        return left + m.share * (p[m.pixel + 1] - left)
+
+    value = m.gain_y * sampled(luma)
+    if colour:
+        a0, a1 = _active_us(std)
+        rate = cols / ((a1 - a0) * 1e-6)
+        value += m.gain_u * sampled(limit_chroma(u, rate))
+        value += m.gain_v * sampled(limit_chroma(v, rate))
+    out = m.base.copy()
+    out[m.active] += value
     return out
 
 
@@ -207,7 +274,5 @@ def interlaced_composite(std, fs: float, picture: Callable[[int], Picture],
     ``picture(i)`` gives the picture of frame i. A loop of loop_samples() samples
     tiles seamlessly; any other number of frames does not.
     """
-    total = loop_samples(std, fs)
     n = std.interlace.frames if frames is None else frames
-    return np.concatenate([_render_frame(std, fs, total, i, picture(i), burst)
-                           for i in range(n)]).astype(np.float32)
+    return np.concatenate([render_frame(std, fs, i, picture(i), burst) for i in range(n)])

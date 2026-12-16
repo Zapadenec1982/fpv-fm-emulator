@@ -13,12 +13,13 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import math
+import os
 import signal
 import sys
 import threading
 
 from . import __version__
-from .backends import TxConfig, make_sink
+from .backends import TxConfig, file_source, make_sink
 from .bands import load_band_table
 from .config import (
     GAIN_MAX_DB,
@@ -31,6 +32,7 @@ from .firmware import AUTO, PROFILE_KEYS
 from .fm import to_int16_iq
 from .i18n import available_languages, detect_language, set_language, t
 from .iqfile import DEFAULT_CNR_BW_HZ, FileOptions, write_iq
+from .media import WIDEST_PATTERN, MediaSignal
 from .probe import probe
 from .scenarios import ScenarioRunner, SignalParams
 from .signal_gen import (
@@ -55,6 +57,15 @@ def _fmt_event(e: dict) -> str:
         if "lap" in e:
             s += t(" (lap {lap})", lap=e["lap"])
         return s
+    if action == "media":
+        if "still" not in e:
+            return t("[MEDIA] {file}: rendering…", file=e.get("file"))
+        if e["still"]:
+            return t("[MEDIA] {file}: still image", file=e.get("file"))
+        if not e.get("seconds"):
+            return t("[MEDIA] {file}: video, made while the file is written", file=e.get("file"))
+        return t("[MEDIA] {file}: {s} s of video in the buffer, repeated",
+                 file=e.get("file"), s=f"{e['seconds']:.2f}")
     if action == "power":
         return t("[PWR ] {channel} @ {freq} MHz, gain {gain} dB",
                  channel=e.get("channel", "?"), freq=f"{e.get('freq_mhz', 0):.1f}",
@@ -373,18 +384,25 @@ def _cmd_gen(args) -> int:
     opt = FileOptions.from_dict(_file_args(args))
     std = get_standard(args.standard)
     fs = float(args.sample_rate)
-    frame = generate_frame_iq(args.pattern, std, fs, float(args.deviation),
-                              vtx=_vtx_from_args(args))
-    check_offset_aliasing([args.pattern], std, fs, frame.deviation_pp_hz,
-                          opt.max_offset_hz(opt.seconds or frame.duration_s),
-                          _vtx_from_args(args))
-    n = write_iq(args.out, to_int16_iq(frame.iq), fs, opt)
+    dev, vtx = float(args.deviation), _vtx_from_args(args)
+    if args.media:
+        shown = WIDEST_PATTERN
+        signal_ = MediaSignal(args.media, std, fs, dev, vtx)
+        source, bw_hz = file_source(signal_, opt), signal_.occupied_bw_hz
+    else:
+        shown = args.pattern
+        frame = generate_frame_iq(args.pattern, std, fs, dev, vtx=vtx)
+        source, bw_hz = to_int16_iq(frame.iq), frame.occupied_bw_hz
+    loop_s = std.loop_samples(fs) / fs
+    check_offset_aliasing([shown], std, fs, dev, opt.max_offset_hz(opt.seconds or loop_s), vtx)
+    n = write_iq(args.out, source, fs, opt)
     print(t("Wrote {n} samples ({ms} ms/frame) -> {out}",
-            n=n, ms=f"{frame.duration_s * 1e3 / std.loop_frames:.2f}", out=args.out))
-    print(t("  standard={std}, pattern={pattern}, fs={fs} MSPS",
-            std=frame.std_name, pattern=frame.pattern, fs=f"{fs / 1e6:.2f}"))
+            n=n, ms=f"{loop_s * 1e3 / std.loop_frames:.2f}", out=args.out))
+    print(t("  standard={std}, pattern={pattern}, fs={fs} MSPS", std=std.name,
+            pattern=os.path.basename(args.media) if args.media else args.pattern,
+            fs=f"{fs / 1e6:.2f}"))
     print(t("  deviation pp={dev} MHz, occupied bandwidth ~{bw} MHz",
-            dev=f"{frame.deviation_pp_hz / 1e6:.2f}", bw=f"{frame.occupied_bw_hz / 1e6:.1f}"))
+            dev=f"{dev / 1e6:.2f}", bw=f"{bw_hz / 1e6:.1f}"))
     for line in _vtx_from_args(args).describe() + opt.describe(fs, args.out):
         print("  " + line)
     return 0
@@ -458,6 +476,8 @@ def _cmd_tx(args) -> int:
     # Given with --scenario it overrides the file: accepted and then ignored would
     # be worse than either. None means "not given", so a file's own value stands.
     given = _vtx_args(args)
+    if args.media is not None:
+        given["media"] = args.media
     if given:
         scenario["signal"] = {**(scenario.get("signal") or {}), **given}
 
@@ -477,7 +497,8 @@ def _cmd_tx(args) -> int:
 
     drones = (scenario.get("multi_drone") or {}).get("drones") or []
     offsets = [float(d.get("offset_mhz", 0.0)) * 1e6 for d in drones]
-    pats = [str(d.get("pattern", "")) for d in drones] or [sp.pattern]
+    pats = ([str(d.get("pattern", "")) for d in drones]
+            or [WIDEST_PATTERN if sp.media else sp.pattern])
     rf_bw = required_rf_bandwidth_hz(
         sp.deviation_pp_hz, video_bandwidth_hz(pats, get_standard(sp.standard), sp.vtx),
         offsets, fs)
@@ -545,6 +566,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--sound-mhz", type=_sound, default=None, metavar="MHZ",
         help=t("FM sound subcarrier with a 1 kHz tone: 6.0, 6.5 or both as 6.0,6.5; "
                "0 = off (default)"))
+    media_parent = argparse.ArgumentParser(add_help=False)
+    media_parent.add_argument(
+        "--media", metavar="FILE", default=None,
+        help=t("image or video file to show instead of the pattern (needs ffmpeg)"))
     # What happens to the signal on its way into a file. None = not given, so that
     # a scenario's own file: block is overridden key by key.
     file_parent = argparse.ArgumentParser(add_help=False)
@@ -664,7 +689,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help=t("subtract our own command -> RF delay (see bench-tx)"))
     pd.set_defaults(func=cmd_latency)
 
-    pg = sub.add_parser("gen", parents=[lang_parent, vtx_parent, file_parent],
+    pg = sub.add_parser("gen", parents=[lang_parent, vtx_parent, media_parent, file_parent],
                         help=t("Generate IQ into a file (no hardware)"))
     pg.add_argument("--pattern", default="color_bars", choices=list_all_patterns())
     pg.add_argument("--standard", default="PAL50")
@@ -673,7 +698,8 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--out", default="out.iq")
     pg.set_defaults(func=cmd_gen)
 
-    pt = sub.add_parser("tx", parents=[lang_parent, fw_parent, vtx_parent, file_parent],
+    pt = sub.add_parser("tx", parents=[lang_parent, fw_parent, vtx_parent, media_parent,
+                                       file_parent],
                         help=t("Transmit (Pluto/HackRF/file/null) or run a scenario"))
     pt.add_argument("--backend", default="null",
                     choices=["pluto", "hackrf", "soapy", "file", "null"])

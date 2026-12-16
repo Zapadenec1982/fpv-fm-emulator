@@ -54,7 +54,11 @@ def occupied_bandwidth_hz(deviation_pp_hz: float, video_bw_hz: float) -> float:
     return 2.0 * (dev_peak + video_bw_hz)
 
 
-def to_int16_iq(iq: np.ndarray, scale: float = 2 ** 14) -> np.ndarray:
+#: the level of a full-scale carrier in int16: half scale, see to_int16_iq
+INT16_SCALE = 2 ** 14
+
+
+def to_int16_iq(iq: np.ndarray, scale: float = INT16_SCALE) -> np.ndarray:
     """Convert complex IQ (|.|<=1) into the format for Pluto TX (int16 I/Q).
 
     pyadi-iio expects a complex array whose real/imaginary parts fit into the

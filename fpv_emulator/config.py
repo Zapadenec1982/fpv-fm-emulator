@@ -44,6 +44,10 @@ def load_scenario(path: str) -> Dict[str, Any]:
     with open(path, "r", encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
     validate_scenario(data)
+    signal = data.get("signal") or {}
+    if signal.get("media"):
+        # next to the scenario, so that the two can be moved together
+        signal["media"] = os.path.join(os.path.dirname(os.path.abspath(path)), signal["media"])
     return data
 
 
@@ -157,6 +161,12 @@ def validate_scenario(data: Dict[str, Any]) -> None:
         _require_positive(signal, "deviation_pp_hz", 7e6)
         _require_non_negative(signal, "ac_tau_ms", 0.0)   # 0 = off
         VtxEffects.from_dict(signal)                      # names the bad field
+        media = signal.get("media")
+        if media is not None and not isinstance(media, str):
+            raise ValueError(t("Field '{field}' must be a file name, got '{value}'",
+                               field="media", value=media))
+        if media and stype == "multi_drone":
+            raise ValueError(t("multi_drone shows patterns only, not an image or a video"))
         # Three of the shipped scenarios sat at 8-10 MSPS for months, left over from
         # before the colour work, and radiated a signal no detector was going to
         # recognise — strong on a spectrum analyser, invisible as FPV video. Nothing

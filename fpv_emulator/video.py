@@ -20,6 +20,7 @@ interlace.py, have none of them):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Callable, Dict, List, Optional
 
 import numpy as np
@@ -30,7 +31,9 @@ from .interlace import (
     PAL_625,
     Interlace,
     interlaced_composite,
+    limit_chroma,
     loop_samples,
+    render_frame,
 )
 
 
@@ -445,9 +448,58 @@ _CHROMA_GAIN = 0.5
 _BURST_AMP = 0.15
 
 
+def active_columns(std: VideoStandard, fs: float) -> int:
+    """Samples in the visible part of a line: the width a picture is rendered at."""
+    return (_samples(std.line_us, fs) - _samples(std.sync_us, fs)
+            - _samples(std.back_porch_us, fs) - _samples(std.front_porch_us, fs))
+
+
+def render_picture(std: VideoStandard, fs: float, frame: int, rgb: np.ndarray) -> np.ndarray:
+    """One frame showing a picture (active_lines x active_columns x 3, RGB 0..1), volts.
+
+    What generate_composite_color does for a pattern, but fast enough for a video:
+    everything that does not depend on the picture is computed once. The chroma is limited
+    to the 1.3 MHz of a real encoder; the bars of the colour patterns are not, in the
+    progressive standards.
+    """
+    matrix = np.stack(_rgb_to_yuv(np.eye(3)), axis=1).astype(np.float32)
+    yuv = np.asarray(rgb, np.float32).reshape(-1, 3) @ matrix
+    y, u, v = (yuv[:, i].reshape(rgb.shape[:2]) for i in range(3))
+    if std.interlace:
+        return render_frame(std, fs, frame, (y, u, v), True)
+    field, rows, a0, a1, gain_u, gain_v = _progressive_map(std, fs)
+    rate = y.shape[1] / ((a1 - a0) / fs)
+    out = field.copy()
+    out.reshape(std.total_lines, -1)[rows:, a0:a1] += (
+        y * (std.white_level - std.black_level)
+        + gain_u * limit_chroma(u, rate) + gain_v * limit_chroma(v, rate)).astype(np.float32)
+    return out
+
+
+@lru_cache(maxsize=2)
+def _progressive_map(std: VideoStandard, fs: float):
+    """A black field, where its picture is, and the subcarrier there in volts per unit."""
+    columns = active_columns(std, fs)
+    field = generate_composite_color("", std, fs,
+                                     picture=np.zeros((std.active_lines, columns, 3)))
+    rows = std.total_lines - std.active_lines
+    a0 = _samples(std.sync_us, fs) + _samples(std.back_porch_us, fs)
+    phase = 2 * np.pi * std.color_subcarrier_hz / fs * np.arange(field.size)
+    block = np.s_[rows:, a0:a0 + columns]
+    sin = np.sin(phase).reshape(std.total_lines, -1)[block]
+    cos = np.cos(phase).reshape(std.total_lines, -1)[block]
+    if std.name.upper().startswith("PAL"):
+        cos = cos * np.where(np.arange(std.active_lines) % 2, -1.0, 1.0)[:, None]
+    return (field, rows, a0, a0 + columns, (_CHROMA_GAIN * sin).astype(np.float32),
+            (_CHROMA_GAIN * cos).astype(np.float32))
+
+
 def generate_composite_color(pattern: str, std: VideoStandard, fs: float,
-                             frames: Optional[int] = None) -> np.ndarray:
+                             frames: Optional[int] = None,
+                             picture: Optional[np.ndarray] = None) -> np.ndarray:
     """Return one frame of COLOR composite video (float32, volts).
+
+    ``picture`` (RGB 0..1, as render_picture takes it) is shown instead of the pattern.
 
     An interlaced standard returns a whole loop, see generate_composite.
 
@@ -460,7 +512,7 @@ def generate_composite_color(pattern: str, std: VideoStandard, fs: float,
     """
     import warnings
 
-    if pattern not in _COLOR_PATTERNS:
+    if picture is None and pattern not in _COLOR_PATTERNS:
         raise KeyError(
             t("Unknown color pattern '{pattern}'. Available: {list}",
               pattern=pattern, list=list_color_patterns())
@@ -493,8 +545,9 @@ def generate_composite_color(pattern: str, std: VideoStandard, fs: float,
         )
 
     if std.interlace:
-        yuv = _rgb_to_yuv(np.clip(_COLOR_PATTERNS[pattern](std.active_lines, n_active),
-                                  0.0, 1.0))
+        rgb = picture if picture is not None else _COLOR_PATTERNS[pattern](
+            std.active_lines, n_active)
+        yuv = _rgb_to_yuv(np.clip(rgb, 0.0, 1.0))
         return interlaced_composite(std, fs, lambda i: yuv, True, frames)
 
     N = n_line * std.total_lines
@@ -511,7 +564,8 @@ def generate_composite_color(pattern: str, std: VideoStandard, fs: float,
     burst_rel = n_sync + max(1, _samples(0.9, fs))
 
     # active image -> Y/U/V
-    rgb = np.clip(_COLOR_PATTERNS[pattern](std.active_lines, n_active), 0.0, 1.0)
+    rgb = np.clip(_COLOR_PATTERNS[pattern](std.active_lines, n_active)
+                  if picture is None else picture, 0.0, 1.0)
     Y, U, V = _rgb_to_yuv(rgb)
     active_luma = std.black_level + Y * (std.white_level - std.black_level)
 

@@ -17,6 +17,7 @@ from typing import Any, List, Mapping, Optional, Tuple
 import numpy as np
 
 from .i18n import t
+from .interlace import fft_length
 
 # --- sound subcarrier ---------------------------------------------------------
 # From the datasheet of the RTC6705, the chip most analog VTXs are built on
@@ -218,6 +219,76 @@ def preemphasise(composite: np.ndarray, fs: float, lines: int) -> np.ndarray:
         jf = 1j * f / 1e6
         return 10 ** (-a_db / 20) * (1 + math.sqrt(c) * jf) / (1 + math.sqrt(b) * jf)
     return _filter_period(composite, fs, network)
+
+
+class VtxStream:
+    """The effects of VtxEffects.apply() on a signal that never repeats: a video, block by
+    block. What the filters remember goes over to the next block.
+
+    Before the first block the filters have settled on it, as if it had been on the air
+    forever; a transmitter just switched on is not what is tested here.
+    """
+
+    _TAPS = 513         # of the pre-emphasis; its memory is a few dozen samples
+
+    def __init__(self, vtx: VtxEffects, fs: float, lines: int = 625):
+        self.vtx, self.fs = vtx, fs
+        self._fir: Optional[np.ndarray] = None
+        self._tail: Optional[np.ndarray] = None
+        self._charge: Optional[float] = None
+        #: volts out per volt of steady picture in: where the middle of the swing goes
+        self.gain_dc = -1.0 if vtx.inverted else 1.0
+        if vtx.preemphasis:
+            n, mid = 8192, self._TAPS // 2
+            impulse = np.zeros(n)
+            impulse[n // 2] = 1.0
+            h = preemphasise(impulse, fs, lines)[n // 2 - mid:n // 2 + mid + 1]
+            self._fir = h * np.hanning(self._TAPS + 2)[1:-1]
+            self.gain_dc *= float(self._fir.sum())
+        if vtx.ac_tau_ms > 0:
+            self.gain_dc = 0.0
+
+    def __call__(self, block: np.ndarray) -> np.ndarray:
+        """The block as it reaches the modulator, the same length. Pre-emphasis delays the
+        whole stream by 256 samples."""
+        v = np.asarray(block)
+        if self._fir is not None:
+            v = self._preemphasise(v.astype(np.float64))
+        if self.vtx.ac_tau_ms > 0:
+            v = self._ac_couple(v.astype(np.float64))
+        return -v if self.vtx.inverted else v
+
+    def _preemphasise(self, v: np.ndarray) -> np.ndarray:
+        keep = self._TAPS - 1
+        tail = v[-keep:] if self._tail is None else self._tail
+        x = np.concatenate([tail, v])
+        self._tail = x[-keep:].copy()
+        n = fft_length(x.size)
+        spectrum = np.fft.rfft(x, n) * np.fft.rfft(self._fir, n)
+        return np.fft.irfft(spectrum, n)[keep:x.size]
+
+    def _ac_couple(self, v: np.ndarray) -> np.ndarray:
+        tau = self.vtx.ac_tau_ms * 1e-3 * self.fs           # samples
+        # the capacitor, c[n] = a c[n-1] + (1 - a) v[n], solved a few time constants at a
+        # time: over more, exp(+n / tau) would leave the range of the numbers
+        step = max(1, int(8 * tau))
+        decay = np.exp(-np.arange(1, min(step, v.size) + 1) / tau)
+        share = -np.expm1(-1.0 / tau)
+
+        def charge(start: float) -> np.ndarray:
+            out, c = np.empty(v.size), start
+            for s in range(0, v.size, step):
+                part = v[s:s + step]
+                d = decay[:part.size]
+                out[s:s + step] = d * (c + share * np.cumsum(part / d))
+                c = out[min(s + step, v.size) - 1]
+            return out
+        if self._charge is None:
+            # settled on this block: start where a pass over it ends
+            self._charge = charge(0.0)[-1] / -np.expm1(-v.size / tau)
+        c = charge(self._charge)
+        self._charge = c[-1]
+        return v - c
 
 
 def _filter_period(composite: np.ndarray, fs: float, response) -> np.ndarray:

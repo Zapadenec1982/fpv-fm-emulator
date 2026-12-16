@@ -13,7 +13,7 @@ import time
 import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import TYPE_CHECKING, Optional, Tuple
 
 import numpy as np
 
@@ -21,6 +21,9 @@ from . import firmware as firmware_mod
 from . import iio_host
 from .i18n import t
 from .iqfile import FileOptions, write_iq
+
+if TYPE_CHECKING:
+    from .media import MediaSignal
 
 
 @dataclass
@@ -36,6 +39,15 @@ class TxConfig:
     # Which ways of setting the sample rate we may try — see firmware.py.
     # Only PlutoSink reads it; for the soapy/file/null sinks it means nothing.
     firmware: str = firmware_mod.AUTO
+
+
+#: How long a buffer the device itself may have to hold: 16 MB of 4-byte samples, the
+#: default limit ADI documents for one DMA transfer (libiio, tips and tricks). It has not
+#: been tried on a Pluto.
+LOOP_MAX_SAMPLES = 2 ** 24 // 4
+
+#: Memory for a video that the computer feeds to the device, bytes.
+VIDEO_MAX_BYTES = 512e6
 
 
 class BaseSink(ABC):
@@ -68,6 +80,14 @@ class BaseSink(ABC):
         """Store a background failure (first one wins — it is the root cause)."""
         if self._error is None:
             self._error = exc
+
+    def prepare(self, signal: "MediaSignal"):
+        """Turn an image or a video into what start() of this sink takes. May take long:
+        a video is rendered here, before anything is on the air."""
+        return signal.loop(LOOP_MAX_SAMPLES)
+
+    def _stop_wanted(self) -> bool:
+        return self.stop_requested is not None and self.stop_requested.is_set()
 
     @abstractmethod
     def start(self, iq_int16: np.ndarray) -> None:
@@ -692,7 +712,17 @@ class SoapySink(BaseSink):
 
     @staticmethod
     def _to_cf32(iq_int16: np.ndarray) -> np.ndarray:
+        if iq_int16.dtype == np.int16:      # a video, packed by prepare()
+            return iq_int16                 # converted piece by piece on its way out
         return (iq_int16.astype(np.complex64)) / 32768.0
+
+    def prepare(self, signal: "MediaSignal"):
+        if signal.still:
+            return super().prepare(signal)
+
+        def pack(iq: np.ndarray) -> np.ndarray:
+            return np.stack([iq.real, iq.imag], axis=-1).astype(np.int16)
+        return signal.filled(int(VIDEO_MAX_BYTES // 4), pack, self._stop_wanted)
 
     # -- stream ownership (this object, never the thread) --------------------
     def _open_stream(self):
@@ -793,6 +823,8 @@ class SoapySink(BaseSink):
                     pos = 0
                 end = min(pos + mtu, n)
                 chunk = np.ascontiguousarray(buf[pos:end])
+                if chunk.dtype == np.int16:
+                    chunk = (chunk[:, 0] + 1j * chunk[:, 1]).astype(np.complex64) / 32768.0
                 written = _write_ret(
                     dev.writeStream(st, [chunk], len(chunk), timeoutUs=1_000_000)
                 )
@@ -932,11 +964,20 @@ class HackRFSink(BaseSink):
             raise
         self._dev = dev
 
+    def prepare(self, signal: "MediaSignal"):
+        from .hackrf import int16_iq_to_int8_interleaved
+
+        if signal.still:
+            return super().prepare(signal)
+        return signal.filled(int(VIDEO_MAX_BYTES // 2), int16_iq_to_int8_interleaved,
+                             self._stop_wanted)
+
     def start(self, iq_int16: np.ndarray) -> None:
         from .hackrf import CyclicFeeder, int16_iq_to_int8_interleaved
 
         self._ensure_open()
-        data = int16_iq_to_int8_interleaved(iq_int16)
+        data = (iq_int16 if iq_int16.dtype == np.int8       # a video, see prepare()
+                else int16_iq_to_int8_interleaved(iq_int16))
         if self._dev.streaming:
             self._feeder.set_data(data)          # already on air: swap the frame
         else:
@@ -1016,6 +1057,14 @@ class HackRFSink(BaseSink):
 # ---------------------------------------------------------------------------
 #  File backend — write IQ for inspection / GNU Radio replay
 # ---------------------------------------------------------------------------
+def file_source(signal: "MediaSignal", options: FileOptions):
+    """What goes into the file for an image or a video. A video as long as asked is made
+    while it is written; without a length the file holds what a Pluto would repeat."""
+    if options.seconds and not signal.still:
+        return signal
+    return signal.loop(LOOP_MAX_SAMPLES)
+
+
 class FileSink(BaseSink):
     """Write the cyclic buffer to a file instead of the air.
 
@@ -1030,14 +1079,16 @@ class FileSink(BaseSink):
         self.options = options
         self._last: Optional[np.ndarray] = None
 
+    def prepare(self, signal: "MediaSignal"):
+        return file_source(signal, self.options)
+
     def _write(self, iq_int16: np.ndarray) -> None:
         # A sweep with pauses starts the same buffer on every hop. The file would
         # come out the same each time, and a long noisy one takes seconds to make.
         if iq_int16 is self._last and os.path.exists(self.path):
             return
-        stop = self.stop_requested
         write_iq(self.path, iq_int16, self.cfg.fs, self.options,
-                 should_stop=stop.is_set if stop is not None else lambda: False)
+                 should_stop=self._stop_wanted)
         self._last = iq_int16
 
     def start(self, iq_int16: np.ndarray) -> None:

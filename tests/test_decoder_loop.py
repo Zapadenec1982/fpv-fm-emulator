@@ -221,6 +221,20 @@ def test_a_real_transmitter_does_not_disturb_the_receiver(tmp_path):
     _check(img, "NTSC525", 5)
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="no ffmpeg")
+def test_a_video_file_comes_back(tmp_path):
+    """A video through ffmpeg, the streamed signal and a decoder: the bars it shows."""
+    from PySide6.QtGui import QImage
+    rgb = (render_pattern_image("color_bars", 480, 640) * 255).round().astype(np.uint8)
+    png, clip = tmp_path / "bars.png", tmp_path / "bars.mkv"
+    QImage(rgb.tobytes(), 640, 480, 640 * 3, QImage.Format_RGB888).save(str(png))
+    subprocess.run(["ffmpeg", "-v", "error", "-loop", "1", "-i", str(png), "-t", "0.6",
+                    "-c:v", "ffv1", str(clip)], check=True)
+    img, summary = _decode_onair(tmp_path, "NTSC525", 20e6, "--media", str(clip))
+    assert "bad 0" in summary
+    _check(img, "NTSC525", 5)
+
+
 def test_the_adapter_keeps_the_signal(tmp_path):
     """Runs without the decoder, so that the bridge to it cannot rot unnoticed."""
     iq = tmp_path / "a.iq"

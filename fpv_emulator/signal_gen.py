@@ -199,6 +199,14 @@ def would_alias(pattern: str, std: VideoStandard, fs: float, deviation_pp_hz: fl
     return bool(peak > _ALIAS_LIMIT_REL * fs), peak
 
 
+def check_excursion(pattern: str, std: VideoStandard, fs: float, deviation_pp_hz: float,
+                    vtx: VtxEffects = IDEAL, name: str = "") -> None:
+    """Warn if this pattern would alias, without generating its signal; ``name`` is what
+    to call it, when the pattern only stands in for something else."""
+    peak = would_alias(pattern, std, fs, deviation_pp_hz, 0.0, vtx)[1]
+    _warn_aliasing(name or pattern, peak, fs, stacklevel=3)
+
+
 def check_offset_aliasing(patterns: Sequence[str], std: VideoStandard, fs: float,
                           deviation_pp_hz: float, offset_hz: float,
                           vtx: VtxEffects = IDEAL) -> None:
