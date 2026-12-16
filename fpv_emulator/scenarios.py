@@ -29,6 +29,7 @@ from .signal_gen import (
     generate_multi_drone_iq,
 )
 from .video import get_standard
+from .vtx import VtxEffects
 
 EventCb = Callable[[dict], None]
 
@@ -43,6 +44,7 @@ class SignalParams:
     deviation_pp_hz: float = 7e6
     gain_db: float = -10.0
     color_burst: bool = False
+    vtx: VtxEffects = VtxEffects()  # transmitter effects, none by default
 
     @classmethod
     def from_dict(cls, d: dict) -> "SignalParams":
@@ -56,6 +58,7 @@ class SignalParams:
             # tx_hardwaregain accepts -89..0 only — never hand libiio errno 22
             gain_db=clamp_gain(-10.0 if gain is None else gain),
             color_burst=bool(d.get("color_burst", False)),
+            vtx=VtxEffects(ac_tau_ms=float(d.get("ac_tau_ms") or 0.0)),
         )
 
 
@@ -125,7 +128,8 @@ class ScenarioRunner:
     def _build_frame(self, sp: SignalParams) -> FrameSignal:
         std = get_standard(sp.standard)
         return generate_frame_iq(
-            sp.pattern, std, sp.sample_rate, sp.deviation_pp_hz, color_burst=sp.color_burst
+            sp.pattern, std, sp.sample_rate, sp.deviation_pp_hz,
+            color_burst=sp.color_burst, vtx=sp.vtx
         )
 
     def _resolve_channels(self, cfg: dict) -> List["ChannelRef"]:
@@ -318,7 +322,8 @@ class ScenarioRunner:
             for d in drones_cfg
         ]
         frame = generate_multi_drone_iq(
-            specs, std, sp.sample_rate, sp.deviation_pp_hz, color_burst=sp.color_burst
+            specs, std, sp.sample_rate, sp.deviation_pp_hz,
+            color_burst=sp.color_burst, vtx=sp.vtx
         )
         self.sink.set_freq(center.freq_hz)
         self.sink.set_gain(sp.gain_db)

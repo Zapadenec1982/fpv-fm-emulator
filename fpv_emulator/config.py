@@ -1,6 +1,7 @@
 """Scenario file loading, validation and defaults."""
 from __future__ import annotations
 
+import math
 import os
 import warnings
 from typing import Any, Dict, Mapping
@@ -63,6 +64,15 @@ def _require_positive(block: Mapping[str, Any], key: str, default: float) -> flo
     if value <= 0:
         raise ValueError(
             t("Field '{field}' must be greater than 0, got {value}", field=key, value=value)
+        )
+    return value
+
+
+def _require_non_negative(block: Mapping[str, Any], key: str, default: float) -> float:
+    value = _num(block, key, default)
+    if not (math.isfinite(value) and value >= 0):
+        raise ValueError(
+            t("Field '{field}' must be 0 or greater, got {value}", field=key, value=value)
         )
     return value
 
@@ -143,6 +153,7 @@ def validate_scenario(data: Dict[str, Any]) -> None:
         _require_gain(signal, "gain_db", -10.0)
         _require_positive(signal, "sample_rate", 20e6)
         _require_positive(signal, "deviation_pp_hz", 7e6)
+        _require_non_negative(signal, "ac_tau_ms", 0.0)   # 0 = off
         # Three of the shipped scenarios sat at 8-10 MSPS for months, left over from
         # before the colour work, and radiated a signal no detector was going to
         # recognise — strong on a spectrum analyser, invisible as FPV video. Nothing

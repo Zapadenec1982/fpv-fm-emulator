@@ -31,6 +31,7 @@ from fpv_emulator.video import (
     list_all_patterns,
     render_pattern_image,
 )
+from fpv_emulator.vtx import VtxEffects
 
 try:
     # shared aliasing criterion — keeps the readout and the generator from disagreeing
@@ -139,7 +140,7 @@ _STATE_TYPES = {
     "serial": str, "amp": _as_bool,
     "band": str, "channel": str, "firmware": str, "hw": str,
     "standard": str, "pattern": str, "mode": str,
-    "freq": float, "fs": float, "dev": float,
+    "freq": float, "fs": float, "dev": float, "ac_tau": float,
     "gain": int, "burst": _as_bool, "verbose": _as_bool,
 }
 
@@ -362,12 +363,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sp_dev.setSuffix(" " + t("MHz pp"))
         self.sp_dev.setValue(7.0)
         self.sp_dev.valueChanged.connect(self._update_readouts)
+        self.sp_ac = QtWidgets.QDoubleSpinBox()
+        self.sp_ac.setRange(0.0, 1000.0)
+        self.sp_ac.setDecimals(2)
+        self.sp_ac.setSuffix(" " + t("ms"))
+        self.sp_ac.setSpecialValueText(t("off"))   # shown at 0
+        self.sp_ac.setToolTip(
+            t("A real transmitter is AC coupled: after the vertical sync the baseline "
+              "shifts and creeps back with this time constant. 0 = off. About 13 ms "
+              "fits the one real transmitter measured. Smaller is a harsher test: at "
+              "0.3 ms the shift is as high as the sync pulse itself."))
+        self.sp_ac.valueChanged.connect(self._update_readouts)
         self.chk_burst = QtWidgets.QCheckBox(t("Color burst"))
         self.cb_std.currentIndexChanged.connect(self._update_readouts)
         f.addRow(t("Standard:"), self.cb_std)
         f.addRow(t("Pattern:"), self.cb_pattern)
         f.addRow(t("Sample rate:"), self.sp_fs)
         f.addRow(t("Deviation:"), self.sp_dev)
+        f.addRow(t("AC coupling:"), self.sp_ac)
         f.addRow(self.chk_burst)
         col.addWidget(gb_sig)
 
@@ -459,6 +472,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "pattern": self.cb_pattern.currentText(),
             "fs": self.sp_fs.value(),
             "dev": self.sp_dev.value(),
+            "ac_tau": self.sp_ac.value(),
             "burst": self.chk_burst.isChecked(),
             "verbose": self.chk_verbose.isChecked(),
             "gain": self.sl_gain.value(),
@@ -542,7 +556,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         for spin, value in ((self.sp_freq, state.get("freq")),
                             (self.sp_fs, state.get("fs")),
-                            (self.sp_dev, state.get("dev"))):
+                            (self.sp_dev, state.get("dev")),
+                            (self.sp_ac, state.get("ac_tau"))):
             if value is not None:
                 spin.blockSignals(True)
                 spin.setValue(float(value))
@@ -640,6 +655,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "deviation_pp_hz": self.sp_dev.value() * 1e6,
             "gain_db": float(self.sl_gain.value()),
             "color_burst": self.chk_burst.isChecked(),
+            "ac_tau_ms": self.sp_ac.value(),
         }
 
     # -- scenario introspection (the readout must describe what really goes on air) --
@@ -694,6 +710,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "pattern": str(sig.get("pattern", "color_bars")),
             "fs": float(sig.get("sample_rate", 20e6)),
             "dev": float(sig.get("deviation_pp_hz", 6e6)),
+            "vtx": VtxEffects(ac_tau_ms=float(sig.get("ac_tau_ms") or 0.0)),
             "offsets_hz": [],
             "channel": None,
             "freq_hz": None,
@@ -713,12 +730,12 @@ class MainWindow(QtWidgets.QMainWindow):
         return view
 
     def _alias_check(self, pattern: str, std, fs: float, dev: float,
-                     max_offset_hz: float = 0.0):
+                     max_offset_hz: float = 0.0, vtx: VtxEffects = VtxEffects()):
         """(aliases, peak_hz) — via the shared generator helper when it is available."""
         if _would_alias is not None:
             try:
                 aliases, peak = _would_alias(pattern, std, fs, dev,
-                                             max_offset_hz=max_offset_hz)
+                                             max_offset_hz=max_offset_hz, vtx=vtx)
                 return bool(aliases), float(peak)
             except Exception:   # noqa: BLE001 — never let the readout die
                 pass
@@ -735,6 +752,7 @@ class MainWindow(QtWidgets.QMainWindow):
             pattern = self.cb_pattern.currentText()
             fs = self.sp_fs.value() * 1e6
             dev = self.sp_dev.value() * 1e6
+            vtx = VtxEffects(ac_tau_ms=self.sp_ac.value())
             freq = self.sp_freq.value() * 1e6
             alias_patterns = [pattern]
         else:
@@ -744,6 +762,7 @@ class MainWindow(QtWidgets.QMainWindow):
             alias_patterns = view["alias_patterns"]
             fs = view["fs"]
             dev = view["dev"]
+            vtx = view["vtx"]
             offsets = view["offsets_hz"]
             chan = view["channel"]
             # a scenario without a resolvable frequency still opens the sink on sp_freq
@@ -767,7 +786,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if offsets:
             bw += max(offsets) - min(offsets)   # multi-drone span, as in signal_gen
         ok, warn = self.bands.check_reachable(freq, self.cb_hw.currentText())
-        aliases = any(self._alias_check(p, std, fs, dev, max_offset)[0]
+        aliases = any(self._alias_check(p, std, fs, dev, max_offset, vtx)[0]
                       for p in alias_patterns)
         alias = ("  " + t("⚠ ALIASING (raise fs)")) if aliases else ""
 
@@ -787,6 +806,8 @@ class MainWindow(QtWidgets.QMainWindow):
               bw=f"{bw/1e6:.1f}", fs=f"{fs/1e6:.1f}", alias=alias),
             t("Line rate:   {khz} kHz", khz=f"{std.line_rate_hz/1e3:.2f}"),
         ]
+        if vtx.ac_tau_ms:
+            lines.append(t("AC coupling: {tau} ms", tau=f"{vtx.ac_tau_ms:g}"))
         if bw > fs:
             lines.append(t("⚠ Occupied bandwidth is wider than the sample rate — "
                            "raise fs or lower the deviation."))
@@ -962,7 +983,7 @@ class MainWindow(QtWidgets.QMainWindow):
         would otherwise transmit the PREVIOUS frequency while the box shows the
         new one — indistinguishable, from the outside, from "it did not start".
         """
-        for box in (self.sp_freq, self.sp_fs, self.sp_dev):
+        for box in (self.sp_freq, self.sp_fs, self.sp_dev, self.sp_ac):
             box.interpretText()
 
     def _on_start(self):
@@ -1055,7 +1076,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_backend_controls()
         # in scenario mode the YAML file owns the whole Signal group
         manual_signal = (not running) and (not scenario_mode)
-        for w in (self.cb_std, self.cb_pattern, self.sp_fs, self.sp_dev):
+        for w in (self.cb_std, self.cb_pattern, self.sp_fs, self.sp_dev, self.sp_ac):
             w.setEnabled(manual_signal)
         self.gb_sig.setToolTip(
             t("The scenario file sets the standard, pattern, sample rate and "

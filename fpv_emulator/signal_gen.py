@@ -20,6 +20,7 @@ from .video import (
     generate_composite_color,
     is_color_pattern,
 )
+from .vtx import IDEAL, VtxEffects
 
 
 @dataclass
@@ -95,8 +96,8 @@ MIN_DRONE_SPACING_HZ = 14e6
 _ALIAS_LIMIT_REL = 0.45
 
 # cache of max|v - mean| (the true peak excursion per Hz of deviation) keyed by
-# (pattern, std.name, fs) — the GUI asks for it on every readout update.
-_EXCURSION_CACHE: Dict[Tuple[str, str, float], float] = {}
+# (pattern, std.name, fs, vtx) — the GUI asks for it on every readout update.
+_EXCURSION_CACHE: Dict[Tuple[str, str, float, VtxEffects], float] = {}
 
 
 def check_nyquist(deviation_pp_hz: float, fs: float, max_offset_hz: float = 0.0) -> None:
@@ -170,21 +171,22 @@ def check_waveform_aliasing(
 
 
 def would_alias(pattern: str, std: VideoStandard, fs: float, deviation_pp_hz: float,
-                max_offset_hz: float = 0.0) -> Tuple[bool, float]:
+                max_offset_hz: float = 0.0,
+                vtx: VtxEffects = IDEAL) -> Tuple[bool, float]:
     """Would these parameters alias?  -> (aliases, peak_excursion_hz).
 
     Same criterion as check_waveform_aliasing but without generating a frame every
-    time: max|v - mean| is cached per (pattern, std, fs), so repeated calls (the
+    time: max|v - mean| is cached per (pattern, std, fs, vtx), so repeated calls (the
     GUI readout) cost a dict lookup. Never warns and never raises for an unknown
     pattern/parameters — it returns (False, 0.0) so a readout cannot break the GUI.
     """
-    key = (pattern, std.name, float(fs))
+    key = (pattern, std.name, float(fs), vtx)
     factor = _EXCURSION_CACHE.get(key)
     if factor is None:
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                composite = _composite_for(pattern, std, fs)
+                composite = vtx.apply(_composite_for(pattern, std, fs), fs)
         except (KeyError, ValueError):
             return False, 0.0
         factor = _excursion_factor(composite)
@@ -199,10 +201,12 @@ def generate_frame_iq(
     fs: float,
     deviation_pp_hz: float,
     color_burst: bool = False,
+    vtx: VtxEffects = IDEAL,
 ) -> FrameSignal:
     """Generate one FM-modulated frame of FPV video as IQ.
 
     Color patterns (color_bars…) automatically go through the color generator.
+    ``vtx`` is what the transmitter does to the composite before modulating it.
     """
     check_nyquist(deviation_pp_hz, fs)
     if is_color_pattern(pattern):
@@ -211,11 +215,12 @@ def generate_frame_iq(
     else:
         composite = generate_composite(pattern, std, fs, color_burst=color_burst)
         video_bw = _VIDEO_BW_HZ
+    composite = vtx.apply(composite, fs)
     # the REAL aliasing criterion: fm_modulate centres the composite, so the peak
     # excursion is deviation_pp * max|v - mean|, not deviation_pp/2 (check_nyquist)
     factor = _excursion_factor(composite)
     if is_color_pattern(pattern) or not color_burst:
-        _EXCURSION_CACHE[(pattern, std.name, float(fs))] = factor   # prime would_alias()
+        _EXCURSION_CACHE[(pattern, std.name, float(fs), vtx)] = factor   # prime would_alias()
     _warn_aliasing(pattern, deviation_pp_hz * factor, fs, stacklevel=2)
     iq = fm_modulate(composite, fs, deviation_pp_hz, amplitude=1.0, center=True)
     bw = occupied_bandwidth_hz(deviation_pp_hz, video_bw)
@@ -245,6 +250,7 @@ def generate_multi_drone_iq(
     fs: float,
     deviation_pp_hz: float,
     color_burst: bool = False,
+    vtx: VtxEffects = IDEAL,
 ) -> FrameSignal:
     """Sum several FM carriers at different offsets into one IQ buffer.
 
@@ -305,6 +311,8 @@ def generate_multi_drone_iq(
         else:
             reps = int(np.ceil(n / comp.size))
             comp = np.tile(comp, reps)[:n]
+        # after the fit: the effects rely on the period being the buffer's
+        comp = vtx.apply(comp, fs)
         # true excursion of THIS carrier (waveform + its own offset)
         check_waveform_aliasing(comp, d.pattern, deviation_pp_hz, fs,
                                 max_offset_hz=d.offset_hz)

@@ -385,3 +385,26 @@ def test_a_hackrf_carrier_reaches_7250_and_a_pluto_stops_at_6000(qt_app, setting
     again.cb_backend.setCurrentText("pluto")
     assert again.sp_freq.maximum() == pytest.approx(6000.0)
     assert again.sp_freq.value() == pytest.approx(6000.0)
+
+
+# --------------------------- transmitter effects ----------------------------
+def test_ac_coupling_is_off_at_first_and_survives_a_restart(qt_app, settings):
+    w = _window(settings)
+    assert w._current_signal()["ac_tau_ms"] == 0.0
+    assert "AC coupling" not in w.lbl_read.text()
+    w.sp_ac.setValue(13.0)
+    assert w._current_signal()["ac_tau_ms"] == 13.0
+    assert "AC coupling: 13 ms" in w.lbl_read.text()
+    w._save_state()
+    assert _window(settings).sp_ac.value() == pytest.approx(13.0)
+
+
+def test_ac_coupling_is_locked_on_air_and_in_a_scenario(qt_app, settings):
+    """Both are cases where the running signal would not follow the field."""
+    w = _window(settings)
+    assert w.sp_ac.isEnabled()
+    w._set_running(True)
+    assert not w.sp_ac.isEnabled()
+    w._set_running(False)
+    w.cb_mode.setCurrentIndex(1)
+    assert not w.sp_ac.isEnabled()

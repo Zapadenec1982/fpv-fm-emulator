@@ -15,6 +15,25 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.7.0 — 2026-12-16
+
+### Added
+- **AC-coupled transmitter, off by default.** A real VTX has a capacitor at its video
+  input: the long low pulses of the vertical sync push the baseline up, and it creeps
+  back. `ac_tau_ms` sets the time constant — in a scenario's `signal:` block, as
+  `--ac-tau-ms` on every CLI command that makes a signal (with `--scenario` it
+  overrides the file), and as **AC coupling** in the GUI. The frame still tiles
+  without a step, so it works in the Pluto's cyclic buffer too.
+  - **About 13 ms is what a real transmitter showed**, 10–20 ms being plausible:
+    fitted to the sync-tip drift in the recordings `s8_1`, `s8_6` and `b5_0c` of
+    [shramko-analog-fpv-link](https://github.com/AndriiShramko/shramko-analog-fpv-link)
+    (CC BY 4.0). One transmitter, NTSC, clips shorter than a field. The shift is about
+    3 % of the sync height there and lasts the whole field, not a few lines.
+  - Checked with AnalG3N's CVBS decoder (PAL50 `color_bars`): it holds the picture at
+    13, 3 and 1 ms, and never finds the vertical sync at 0.3 ms, where the shift is as
+    high as the sync pulse.
+- The signal with the option off is bit-identical to 0.6.4.
+
 ## 0.6.4 — 2026-12-16
 
 ### Added

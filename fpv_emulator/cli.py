@@ -11,6 +11,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import math
 import signal
 import sys
 import threading
@@ -32,6 +33,7 @@ from .probe import probe
 from .scenarios import ScenarioRunner, SignalParams
 from .signal_gen import generate_frame_iq, required_rf_bandwidth_hz, video_bandwidth_hz
 from .video import get_standard, list_all_patterns, list_color_patterns, list_patterns
+from .vtx import VtxEffects
 
 
 def _fmt_event(e: dict) -> str:
@@ -170,11 +172,24 @@ def cmd_listen(args) -> int:
     return 0
 
 
+def _non_negative(text: str) -> float:
+    """argparse type: a finite number, 0 or greater."""
+    value = float(text)         # a ValueError here is already reported by argparse
+    if not (math.isfinite(value) and value >= 0):
+        raise argparse.ArgumentTypeError(t("must be 0 or greater, got {value}", value=text))
+    return value
+
+
+def _vtx_from_args(args) -> VtxEffects:
+    return VtxEffects(ac_tau_ms=args.ac_tau_ms or 0.0)
+
+
 def _latency_signal(args):
     """Build the IQ buffer shared by the latency commands."""
     std = get_standard(args.standard)
     fs = float(args.sample_rate)
-    frame = generate_frame_iq(args.pattern, std, fs, float(args.deviation))
+    frame = generate_frame_iq(args.pattern, std, fs, float(args.deviation),
+                              vtx=_vtx_from_args(args))
     return to_int16_iq(frame.iq), fs, frame
 
 
@@ -209,7 +224,8 @@ def cmd_bench_tx(args) -> int:
         write_csv(args.out, trials, {
             "measurement": "command_to_rf", "uri": args.uri,
             "freq_mhz": freq_hz / 1e6, "sample_rate": fs, "pattern": args.pattern,
-            "standard": args.standard, "tx_gain_db": args.gain,
+            "standard": args.standard, "ac_tau_ms": args.ac_tau_ms or 0.0,
+            "tx_gain_db": args.gain,
             "buffer_samples": buf.size,
         })
         print(t("Written: {path}", path=args.out))
@@ -251,6 +267,7 @@ def _cmd_latency(args) -> int:
         "pattern_re": args.pattern_re, "confirm_re": args.confirm_re,
         "freq_mhz": freq_hz / 1e6, "sample_rate": fs,
         "video_pattern": args.pattern, "standard": args.standard,
+        "ac_tau_ms": args.ac_tau_ms or 0.0,
         "tx_gain_db": args.gain, "gain_list": args.gain_list,
         "offset_ms": args.offset_ms, "gap_s": args.gap,
     }
@@ -306,7 +323,8 @@ def _cmd_latency(args) -> int:
 def cmd_gen(args) -> int:
     std = get_standard(args.standard)
     fs = float(args.sample_rate)
-    frame = generate_frame_iq(args.pattern, std, fs, float(args.deviation))
+    frame = generate_frame_iq(args.pattern, std, fs, float(args.deviation),
+                              vtx=_vtx_from_args(args))
     iq16 = to_int16_iq(frame.iq)
     # write
     if args.out.endswith(".npy"):
@@ -324,6 +342,8 @@ def cmd_gen(args) -> int:
             std=frame.std_name, pattern=frame.pattern, fs=f"{fs / 1e6:.2f}"))
     print(t("  deviation pp={dev} MHz, occupied bandwidth ~{bw} MHz",
             dev=f"{frame.deviation_pp_hz / 1e6:.2f}", bw=f"{frame.occupied_bw_hz / 1e6:.1f}"))
+    if args.ac_tau_ms:
+        print("  " + t("AC coupling: {tau} ms", tau=f"{args.ac_tau_ms:g}"))
     return 0
 
 
@@ -393,6 +413,11 @@ def _cmd_tx(args) -> int:
         if args.duration:
             scenario["static"]["hold_s"] = float(args.duration)
 
+    # Given with --scenario it overrides the file: accepted and then ignored would
+    # be worse than either. None means "not given", so a file's own value stands.
+    if args.ac_tau_ms is not None:
+        scenario["signal"] = {**(scenario.get("signal") or {}), "ac_tau_ms": args.ac_tau_ms}
+
     # HW range warning
     sp = SignalParams.from_dict(scenario.get("signal"))
     fs = sp.sample_rate
@@ -441,6 +466,13 @@ def build_parser() -> argparse.ArgumentParser:
     fw_parent = argparse.ArgumentParser(add_help=False)
     fw_parent.add_argument("--firmware", choices=list(PROFILE_KEYS),
                            default=argparse.SUPPRESS, help=fw_help)
+    # Transmitter effects — on every subcommand that generates a signal.
+    vtx_parent = argparse.ArgumentParser(add_help=False)
+    vtx_parent.add_argument(
+        "--ac-tau-ms", type=_non_negative, default=None, metavar="MS",
+        help=t("AC-coupled transmitter: time constant of the baseline drift after the "
+               "vertical sync, ms; 0 = off (default). About 13 fits the one real "
+               "transmitter measured"))
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pp = sub.add_parser("probe", parents=[lang_parent],
@@ -483,7 +515,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--timeout", default="10")
         p.add_argument("--out", default="", help=t("write the trials to this CSV"))
 
-    pb = sub.add_parser("bench-tx", parents=[lang_parent, fw_parent],
+    pb = sub.add_parser("bench-tx", parents=[lang_parent, fw_parent, vtx_parent],
                         help=t("Measure command -> RF using the Pluto's own receiver"))
     _signal_args(pb)
     pb.add_argument("--freq-mhz", default="2450",
@@ -493,7 +525,7 @@ def build_parser() -> argparse.ArgumentParser:
     pb.add_argument("--gap", default="0.3")
     pb.set_defaults(func=cmd_bench_tx)
 
-    pd = sub.add_parser("latency", parents=[lang_parent, fw_parent],
+    pd = sub.add_parser("latency", parents=[lang_parent, fw_parent, vtx_parent],
                         help=t("Measure how long the detector takes to report the signal"))
     _signal_args(pd)
     pd.add_argument("--port", required=True, help=t("COM port of the detector, e.g. COM5"))
@@ -544,7 +576,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help=t("subtract our own command -> RF delay (see bench-tx)"))
     pd.set_defaults(func=cmd_latency)
 
-    pg = sub.add_parser("gen", parents=[lang_parent],
+    pg = sub.add_parser("gen", parents=[lang_parent, vtx_parent],
                         help=t("Generate IQ into a file (no hardware)"))
     pg.add_argument("--pattern", default="color_bars", choices=list_all_patterns())
     pg.add_argument("--standard", default="PAL50")
@@ -553,7 +585,7 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--out", default="out.iq")
     pg.set_defaults(func=cmd_gen)
 
-    pt = sub.add_parser("tx", parents=[lang_parent, fw_parent],
+    pt = sub.add_parser("tx", parents=[lang_parent, fw_parent, vtx_parent],
                         help=t("Transmit (Pluto/HackRF/file/null) or run a scenario"))
     pt.add_argument("--backend", default="null",
                     choices=["pluto", "hackrf", "soapy", "file", "null"])
