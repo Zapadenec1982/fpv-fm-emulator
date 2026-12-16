@@ -18,7 +18,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.8.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.8.0.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.8.1](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.8.1.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -93,7 +93,7 @@ scripts/probe_pluto.py   standalone hardware probe
 scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
-tests/            offline core tests (pytest, 335 of them)
+tests/            offline core tests (pytest, 339 of them)
 ```
 
 ---
@@ -227,6 +227,16 @@ removes the vertical roll of the picture on the detector's monitor. The old name
 4.43 MHz subcarrier (PAL) / 3.58 MHz (NTSC), burst and chroma modulation. Below
 `fs = 2.2 × subcarrier` (~9.8 MSPS for PAL) the subcarrier aliases and the call is
 refused; **13–15 MSPS is the recommendation**, and the GUI opens at 20.
+
+Two properties of the color signal, as an independent decoder sees it:
+
+- **NTSC60 color depends on the sample rate.** A line is a whole number of samples, and
+  only some rates leave NTSC its 227.5 subcarrier cycles per line. Use **13.5 or 18 MSPS**:
+  the hue is right to 2°. At 20 MSPS it is 10–16° off, and at 15.36 or 30.72 MSPS AnalG3N's
+  decoder shows a grey picture. PAL50 is exact at 13.5, 18 and 20 MSPS and within 8° at
+  15.36 and 30.72.
+- **The chroma is paler than the standard:** 71 % of the nominal saturation in PAL50 and
+  67 % in NTSC60.
 
 ---
 
@@ -486,7 +496,8 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-335 offline tests, no hardware required. They cover: band/channel lookup (including
+339 offline tests, no hardware required; three of them need an external decoder and are
+skipped without it (below). They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and
 the continuity of the cyclic-buffer seam, multi-drone summation and its carrier
@@ -505,6 +516,24 @@ GUI offers only the selected backend's settings, that the Ukrainian catalog cove
 every string the code and the shipped YAML display, and that the saved window state
 survives a restart (including the values that a naive restore gets wrong: a "false"
 checkbox, a band stored by position, a stale pattern).
+
+**The decoder loop.** `tests/test_decoder_loop.py` sends a file from `gen` through
+[AnalG3N](https://codeberg.org/yi5/AnalG3N)'s CVBS decoder and compares the color bars
+with the pattern. The decoder is GPL-3, so it is run as a program and is not part of this
+repository. To build it (Linux, checked with commit `58dc75d`), in a folder of your choice:
+
+```bash
+git clone https://codeberg.org/yi5/AnalG3N
+```
+```bash
+cd AnalG3N/sdr/cvbs && gcc -O2 -o cvbs_replay cvbs_replay.c cvbs.c cvbs_sync.c cvbs_line.c cvbs_field.c cvbs_yuv.c -lm -lpthread
+```
+
+Then, from this project's folder:
+
+```bash
+FPV_CVBS_REPLAY=/path/to/AnalG3N/sdr/cvbs/cvbs_replay python -m pytest tests/test_decoder_loop.py
+```
 
 ---
 

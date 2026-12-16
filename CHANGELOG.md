@@ -15,6 +15,27 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.8.1 — 2026-12-16
+
+The signal and the options are unchanged.
+
+### Added
+- **Closed-loop test through somebody else's decoder** (`tests/test_decoder_loop.py`):
+  `gen` writes `color_bars`, AnalG3N's `cvbs_replay` decodes the file, and the eight
+  bars must come back in the pattern's colours — PAL50 at 20 MSPS, NTSC60 at 18 and 20.
+  The decoder is an external program (`FPV_CVBS_REPLAY` or the PATH); without it the
+  three tests are skipped. README, "Tests", says how to build it. Eight deliberate
+  faults in the generator were all caught; five of them (a flipped V, U and V swapped,
+  a burst 90° off, chroma 20 % or white 10 % low) pass every other test.
+
+### Documented
+- **NTSC60 colour depends on the sample rate.** A line is a whole number of samples, so
+  only some rates leave the 227.5 subcarrier cycles a line must have. At 13.5 and 18
+  MSPS the hue is right to 2°, at 20 it is 10–16° off, and at 15.36 or 30.72 MSPS the
+  decoder shows a grey picture.
+- **The chroma is paler than the standard**: 71 % of the nominal saturation in PAL50 and
+  67 % in NTSC60, measured against the burst.
+
 ## 0.8.0 — 2026-12-16
 
 ### Added
