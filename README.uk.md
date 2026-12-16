@@ -18,7 +18,7 @@
 
 ## Завантаження (без git і терміналу)
 
-1. **[⬇ Завантажити ZIP — v0.11.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.0.zip)** — версія з
+1. **[⬇ Завантажити ZIP — v0.11.1](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.1.zip)** — версія з
    тегом, яку описує цей README, і саме її варто назвати, якщо щось піде не так.
    ([усі версії](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [рухома вершина `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    яка змінюється між релізами.)
@@ -95,6 +95,7 @@ scripts/probe_pluto.py   автономна проба апаратури
 scripts/fetch_hackrf.py  завантажує libhackrf для Windows у third_party/hackrf
 scripts/install_shortcut.sh  ярлик для Linux (меню програм і робочий стіл)
 CHANGELOG.md      що змінилось у кожній версії
+docs/             емулятор у порівнянні із записами справжнього VTX
 tests/            офлайн-тести ядра (pytest, 476 шт.)
 ```
 
@@ -289,7 +290,9 @@ python -m fpv_emulator.cli gen --standard PAL625 --seconds 2 --out pal.iq
 
 Виміряно за записами з
 [shramko-analog-fpv-link](https://github.com/AndriiShramko/shramko-analog-fpv-link/tree/main/demod/data)
-(CC BY 4.0): один передавач, NTSC, тож 13 мс — приклад, а не стандарт.
+(CC BY 4.0): один передавач, NTSC, тож 13 мс — приклад, а не стандарт. Ті самі записи
+порівняно з емулятором за девіацією, sync і спектром:
+[docs/vtx-calibration.uk.md](docs/vtx-calibration.uk.md).
 
 ```bash
 python -m fpv_emulator.cli gen --ac-tau-ms 13 --out frame.iq

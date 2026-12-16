@@ -15,6 +15,14 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.11.1 — 2026-12-16
+
+### Added
+- **[docs/vtx-calibration.md](docs/vtx-calibration.md)**: the emulator compared with
+  recordings of one real VTX in deviation, sync, spectrum, AC coupling, sound and
+  pre-emphasis. The recorded transmitter swings about 5.0 MHz; the defaults here are 6 and
+  7 MHz. No default was changed.
+
 ## 0.11.0 — 2026-12-16
 
 ### Added

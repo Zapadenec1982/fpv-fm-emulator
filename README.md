@@ -18,7 +18,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.11.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.0.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.11.1](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.1.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -95,6 +95,7 @@ scripts/probe_pluto.py   standalone hardware probe
 scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
+docs/             the emulator compared with recordings of a real VTX
 tests/            offline core tests (pytest, 476 of them)
 ```
 
@@ -292,7 +293,9 @@ constant. Guide values:
 
 The measurement comes from the recordings in
 [shramko-analog-fpv-link](https://github.com/AndriiShramko/shramko-analog-fpv-link/tree/main/demod/data)
-(CC BY 4.0): one transmitter, NTSC, so treat 13 ms as an example, not as a standard.
+(CC BY 4.0): one transmitter, NTSC, so treat 13 ms as an example, not as a standard. The same
+recordings compared with the emulator in deviation, sync and spectrum:
+[docs/vtx-calibration.md](docs/vtx-calibration.md).
 
 ```bash
 python -m fpv_emulator.cli gen --ac-tau-ms 13 --out frame.iq
