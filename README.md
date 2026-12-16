@@ -18,13 +18,14 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.6.3](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.6.3.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.6.4](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.6.4.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
 2. **Extract** the archive into a convenient folder (e.g. `C:\Projects\fpv-fm-emulator`).
    ⚠️ Extract it properly — running from inside the ZIP will not work.
 3. Then it is two clicks: `setup.bat`, then `run_gui.bat` (see below).
+   On Linux: [`setup.sh` and a shortcut](#installation-and-start-linux).
 
 **Python 3.9+ is required** — if you do not have it yet, install it from
 [python.org](https://www.python.org/downloads/) and **be sure to tick
@@ -35,7 +36,7 @@ and `setup.bat` will say so — 3.11 or 3.12 is the safe choice.
 > **Do not copy `.venv` between computers.** It records the path of the Python that
 > built it and holds binaries compiled for that exact version, so on another machine
 > it fails inside numpy. Copy the project folder without it (or delete it) and run
-> `setup.bat` there.
+> `setup.bat` there. (On Linux the same goes for `.venv-linux` and `setup.sh`.)
 
 If you use git:
 ```bash
@@ -88,8 +89,9 @@ config/
   scenarios/*.yaml example scenarios
 scripts/probe_pluto.py   standalone hardware probe
 scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
+scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
-tests/            offline core tests (pytest, 252 of them)
+tests/            offline core tests (pytest, 261 of them)
 ```
 
 ---
@@ -123,7 +125,26 @@ tests/            offline core tests (pytest, 252 of them)
 > Tip: right-click `run_gui.bat` → create a desktop shortcut / pin it to the taskbar —
 > and startup becomes a single click.
 
-### GUI — what is inside
+## Installation and start (Linux)
+
+1. Once, in the project folder:
+   ```bash
+   bash setup.sh
+   ```
+   It creates the `.venv-linux` environment, installs the dependencies and makes an
+   **"FPV FM Emulator"** shortcut in the application menu and on the desktop. No root
+   is needed. If system libraries are missing, it ends with the `apt` command for them.
+2. From then on use the shortcut, or `bash run_gui.sh`. Startup errors are shown in a
+   dialog.
+
+System libraries (Debian/Ubuntu): `libiio0` for a Pluto, `libhackrf0` for a HackRF,
+`libxcb-cursor0` for the GUI in an X11 session (not needed on Wayland).
+
+> The shortcut holds the full path of the folder. After moving the project, run
+> `bash scripts/install_shortcut.sh`; with `--remove` it deletes the shortcut. If the
+> folder is on a separate disk, the disk has to be mounted first.
+
+## GUI — what is inside
 
 It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
 `pluto`). Everything is controlled with the mouse:
@@ -158,7 +179,8 @@ To transmit: choose backend `pluto` or `hackrf` (or `soapy`), a frequency → **
 
 ## Terminal (CLI) — for automation only
 
-The GUI covers everyday work; the CLI is handy for scripts. Run it through `.venv`:
+The GUI covers everyday work; the CLI is handy for scripts. Run it through `.venv`
+(on Linux, `.venv-linux/bin/python` instead of `.venv\Scripts\python.exe`):
 
 ```bash
 .venv\Scripts\python.exe -m fpv_emulator.cli probe
@@ -389,7 +411,7 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-252 offline tests, no hardware required. They cover: band/channel lookup (including
+261 offline tests, no hardware required. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and
 the continuity of the cyclic-buffer seam, multi-drone summation and its carrier

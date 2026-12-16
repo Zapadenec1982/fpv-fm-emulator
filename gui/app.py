@@ -1103,7 +1103,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
 def main():
+    # The name of the .desktop file that scripts/install_shortcut.sh creates: on
+    # Wayland it is the window's app id, and the dock finds the icon by it.
+    QtGui.QGuiApplication.setDesktopFileName("fpv-fm-emulator")
     app = QtWidgets.QApplication(sys.argv)
+    app.setWindowIcon(QtGui.QIcon(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.svg")))
     win = MainWindow()
     win.resize(920, 640)
     win.show()

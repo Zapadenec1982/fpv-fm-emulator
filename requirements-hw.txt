@@ -13,7 +13,8 @@
 #
 # Python wrappers:
 pyadi-iio>=0.0.16
-pylibiio>=0.24
+# Below 1: pylibiio 1.x refuses to load the libiio 0.x that the notes above install.
+pylibiio>=0.24,<1
 
 # --- SoapySDR (backend=soapy): LimeSDR, BladeRF, USRP, etc. ---
 # (A HackRF does not need it: backend=hackrf, above.)

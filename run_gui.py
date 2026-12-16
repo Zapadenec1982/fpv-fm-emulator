@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """GUI launcher.
 
-Easiest way — double-click run_gui.bat.
+Windows — double-click run_gui.bat.
+Linux — the shortcut made by setup.sh, or:  bash run_gui.sh
 Or from a terminal:  .venv\\Scripts\\python.exe run_gui.py
 """
 import os
@@ -162,11 +163,12 @@ def main() -> None:
                      "is copied between computers with .venv inside. It cannot be "
                      "copied: it records the path of the Python that made it and "
                      "holds binaries compiled for that exact version. Delete the "
-                     ".venv folder and run setup.bat on this computer.")
+                     ".venv folder and run setup.bat on this computer (on Linux: "
+                     ".venv-linux and setup.sh).")
         else:
             _show_error(
                 "Failed to start the GUI:", details=details,
-                hint="Hint: run setup.bat again or check the dependencies "
+                hint="Hint: run setup.bat (on Linux: setup.sh) again or check the dependencies "
                      "(pip install -r requirements.txt).")
         sys.exit(1)
 

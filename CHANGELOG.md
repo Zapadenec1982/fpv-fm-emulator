@@ -15,6 +15,23 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.6.4 — 2026-12-16
+
+### Added
+- **Linux launchers.** `setup.sh` builds the environment and `run_gui.sh` starts the
+  GUI; a failure at startup is shown in a dialog, because a shortcut has no terminal.
+  The environment is `.venv-linux`, so a dual-boot computer can keep one project
+  folder with the Windows `.venv` beside it.
+- **A shortcut with an icon** in the application menu and on the desktop, made by
+  `setup.sh`. `scripts/install_shortcut.sh` recreates it after the folder is moved,
+  `--remove` deletes it. The window itself now has the icon on every system.
+
+### Fixed
+- **A fresh setup could not reach a Pluto.** `requirements-hw.txt` asked for
+  `pylibiio>=0.24` and now received 1.0, which refuses to load the libiio 0.x that
+  the project is written for and tells you to install. It is held below 1.
+  Re-run setup if `import iio` says "libiio version 1.x required".
+
 ## 0.6.3 — 2026-10-21
 
 ### Documentation
