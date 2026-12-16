@@ -10,7 +10,8 @@ back/front porch) and a simplified vertical sync block. It is exactly the line
 rate (15.625 kHz PAL / 15.734 kHz NTSC) together with the frame rate that form
 the characteristic signature of analog FPV video the detector reacts to.
 
-Deliberate simplifications:
+Deliberate simplifications of PAL50 and NTSC60 (PAL625 and NTSC525, built by
+interlace.py, have none of them):
   * progressive scan (no interlace) — the frame/line "flicker" is preserved;
   * vertical sync — one solid wide pulse without serrations;
   * no color subcarrier (luma alone is enough for the FM signature); a burst
@@ -19,11 +20,18 @@ Deliberate simplifications:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional
 
 import numpy as np
 
 from .i18n import t
+from .interlace import (
+    NTSC_525,
+    PAL_625,
+    Interlace,
+    interlaced_composite,
+    loop_samples,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -46,6 +54,7 @@ class VideoStandard:
     black_level: float = 0.00
     white_level: float = 0.70
     color_subcarrier_hz: float = 0.0   # 4.43 MHz PAL / 3.58 MHz NTSC, if burst
+    interlace: Optional[Interlace] = None   # None = progressive
 
     @property
     def line_rate_hz(self) -> float:
@@ -54,6 +63,22 @@ class VideoStandard:
     @property
     def frame_period_s(self) -> float:
         return 1.0 / self.fps
+
+    @property
+    def loop_frames(self) -> int:
+        """Frames in the generated buffer: one, or with interlace as many as the
+        subcarrier needs to come round."""
+        return self.interlace.frames if self.interlace else 1
+
+    @property
+    def loop_period_s(self) -> float:
+        return self.frame_period_s * self.loop_frames
+
+    def loop_samples(self, fs: float) -> int:
+        """Length of the generated buffer."""
+        if self.interlace:
+            return loop_samples(self, fs)
+        return int(round(self.line_us * 1e-6 * fs)) * self.total_lines
 
 
 # Working standards — field-based (progressive 288p/240p) with the correct field
@@ -86,7 +111,41 @@ NTSC60 = VideoStandard(
     color_subcarrier_hz=3_579_545.0,
 )
 
-STANDARDS: Dict[str, VideoStandard] = {"PAL50": PAL50, "NTSC60": NTSC60}
+# Interlaced, with the timing and levels of the broadcast standards — see interlace.py.
+PAL625 = VideoStandard(
+    name="PAL625",
+    total_lines=625,
+    active_lines=576,
+    fps=25.0,
+    line_us=64.0,
+    sync_us=4.7,
+    back_porch_us=5.8,     # line blanking 12 us, its end 10.5 us after the sync edge
+    front_porch_us=1.5,
+    vsync_lines=0,         # described by `interlace`
+    color_subcarrier_hz=4_433_618.75,
+    interlace=PAL_625,
+)
+
+NTSC525 = VideoStandard(
+    name="NTSC525",
+    total_lines=525,
+    active_lines=480,
+    fps=30000.0 / 1001.0,
+    line_us=1e6 * 286 / 4.5e6,
+    sync_us=4.7,
+    back_porch_us=4.7,     # line blanking 10.9 us
+    front_porch_us=1.5,
+    vsync_lines=0,
+    # 40 IRE of sync to 100 of white. Black sits at blanking: SMPTE 170M would lift it
+    # by 7.5 IRE, but AnalG3N's table of what FPV cameras emit has no such step.
+    sync_level=-2 / 7,
+    white_level=5 / 7,
+    color_subcarrier_hz=315e6 / 88,
+    interlace=NTSC_525,
+)
+
+STANDARDS: Dict[str, VideoStandard] = {
+    "PAL50": PAL50, "NTSC60": NTSC60, "PAL625": PAL625, "NTSC525": NTSC525}
 
 # legacy names from older configs -> working field standards
 _STANDARD_ALIASES = {"PAL": "PAL50", "NTSC": "NTSC60"}
@@ -287,11 +346,13 @@ def generate_composite(
     std: VideoStandard,
     fs: float,
     color_burst: bool = False,
+    frames: Optional[int] = None,
 ) -> np.ndarray:
     """Return one frame of composite video (float32, volts).
 
     Length = samples_per_line * total_lines, so the frame tiles seamlessly in a
-    cyclic buffer.
+    cyclic buffer. An interlaced standard returns the several frames that do;
+    ``frames`` asks for fewer, for a caller that only wants to look at the levels.
     """
     if pattern not in _PATTERNS:
         raise KeyError(
@@ -315,6 +376,9 @@ def generate_composite(
             t("Too few samples for the active part of the line ({n}). Increase fs.",
               n=n_active)
         )
+    if std.interlace:
+        luma = np.clip(_render_luma(pattern, std.active_lines, n_active, fs), 0.0, 1.0)
+        return interlaced_composite(std, fs, lambda i: (luma, None, None), color_burst, frames)
 
     # render the pattern image for the active lines
     img = _render_luma(pattern, std.active_lines, n_active, fs)
@@ -376,8 +440,11 @@ _CHROMA_GAIN = 0.5
 _BURST_AMP = 0.15
 
 
-def generate_composite_color(pattern: str, std: VideoStandard, fs: float) -> np.ndarray:
+def generate_composite_color(pattern: str, std: VideoStandard, fs: float,
+                             frames: Optional[int] = None) -> np.ndarray:
     """Return one frame of COLOR composite video (float32, volts).
+
+    An interlaced standard returns a whole loop, see generate_composite.
 
     Luma + chroma subcarrier (U/V QAM) + color burst on the back porch. For PAL
     the V phase alternates line by line. The line/sync structure is the same as
@@ -419,6 +486,11 @@ def generate_composite_color(pattern: str, std: VideoStandard, fs: float) -> np.
         raise ValueError(
             t("Too few samples for the active part of the line ({n}).", n=n_active)
         )
+
+    if std.interlace:
+        yuv = _rgb_to_yuv(np.clip(_COLOR_PATTERNS[pattern](std.active_lines, n_active),
+                                  0.0, 1.0))
+        return interlaced_composite(std, fs, lambda i: yuv, True, frames)
 
     N = n_line * std.total_lines
     field = np.empty(N, dtype=np.float32)

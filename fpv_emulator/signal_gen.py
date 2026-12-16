@@ -133,10 +133,14 @@ def _excursion_factor(composite: np.ndarray) -> float:
 
 def _composite_for(pattern: str, std: VideoStandard, fs: float,
                    color_burst: bool = False) -> np.ndarray:
-    """Generate a composite frame through the same dispatch generate_frame_iq uses."""
+    """Generate a composite frame through the same dispatch generate_frame_iq uses.
+
+    One frame even for an interlaced standard: the picture is the same in all of
+    them, and the GUI asks for this on every change of a field.
+    """
     if is_color_pattern(pattern):
-        return generate_composite_color(pattern, std, fs)
-    return generate_composite(pattern, std, fs, color_burst=color_burst)
+        return generate_composite_color(pattern, std, fs, frames=1)
+    return generate_composite(pattern, std, fs, color_burst=color_burst, frames=1)
 
 
 def _warn_aliasing(pattern: str, peak_hz: float, fs: float, stacklevel: int) -> None:
@@ -308,10 +312,9 @@ def generate_multi_drone_iq(
     # drone's own offset.
     span_hz = (offsets[-1] - offsets[0]) + bw
 
-    # buffer length = one frame of the shared standard (deliberately the shared
-    # one, not drones[0].std) — computed arithmetically, exactly as the
-    # generators lay out their frames: samples_per_line * total_lines.
-    n = int(round(std.line_us * 1e-6 * fs)) * std.total_lines
+    # buffer length = one loop of the shared standard (deliberately the shared
+    # one, not drones[0].std) — computed arithmetically, without generating it
+    n = std.loop_samples(fs)
     acc = np.zeros(n, dtype=np.complex64)
 
     for d in drones:

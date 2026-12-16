@@ -18,7 +18,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.8.1](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.8.1.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.9.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.9.0.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -72,6 +72,7 @@ fpv_emulator/
   bands.py        band/channel tables + guard beyond HW limits
   video.py        composite video (PAL50/NTSC60), luma + color patterns, chroma
   vtx.py          what a real transmitter does to the video (AC coupling); off by default
+  interlace.py    interlaced 625/50 and 525/59.94 with exact broadcast timing
   fm.py           FM modulation baseband → IQ, conversion to int16
   signal_gen.py   video+FM → frame (cyclic) IQ; multi-drone
   iqfile.py       IQ into a file: noise at a given CNR, carrier offset and drift, length
@@ -93,7 +94,7 @@ scripts/probe_pluto.py   standalone hardware probe
 scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
-tests/            offline core tests (pytest, 339 of them)
+tests/            offline core tests (pytest, 368 of them)
 ```
 
 ---
@@ -220,6 +221,28 @@ progressive 288p/240p. It is exactly the 50/60 Hz field rate (and not 25/30) tha
 removes the vertical roll of the picture on the detector's monitor. The old names
 `PAL`/`NTSC` are mapped automatically to `PAL50`/`NTSC60`.
 
+**Interlaced standards:** `PAL625` (625/50) and `NTSC525` (525/59.94) follow the broadcast
+standards (ITU-R BT.470-6, SMPTE 170M): two fields half a line apart, equalising and
+serrated pulses, nominal levels, and the subcarrier in its exact ratio to the line rate,
+with PAL's 25 Hz offset. Choose them like any other standard:
+
+```bash
+python -m fpv_emulator.cli gen --standard PAL625 --seconds 2 --out pal.iq
+```
+
+| | PAL50 / NTSC60 (default PAL50) | PAL625 / NTSC525 |
+|---|---|---|
+| For | a detector: short buffer, recognisable signature | a decoder that checks the sync structure, or needs exact color |
+| Vertical sync | one solid pulse | serrated, with equalising pulses |
+| Color | depends on the sample rate, paler than nominal (below) | exact at any sample rate, nominal |
+| Buffer at 20 MSPS | 20 / 17 ms, 1.6 / 1.3 MB | 160 / 67 ms, 12.8 / 5.3 MB |
+
+The long buffer is the time the subcarrier needs to come round; a shorter one would jump
+in phase at the seam. **Not tried on a Pluto yet.** ADI gives
+[16 MB as the default limit](https://analogdevicesinc.github.io/documentation/software/libiio/tips-tricks.html)
+of one buffer, which PAL625 reaches at 26 MSPS. NTSC525 has no 7.5 IRE step between
+blanking and black.
+
 **Luma patterns (B/W):** `bars`, `smpte75`, `ramp`, `crosshair`, `grid`, `checker`,
 `multiburst`, `white`, `gray`, `black`.
 
@@ -228,7 +251,7 @@ removes the vertical roll of the picture on the detector's monitor. The old name
 `fs = 2.2 × subcarrier` (~9.8 MSPS for PAL) the subcarrier aliases and the call is
 refused; **13–15 MSPS is the recommendation**, and the GUI opens at 20.
 
-Two properties of the color signal, as an independent decoder sees it:
+Two properties of the color signal of PAL50 and NTSC60, as an independent decoder sees it:
 
 - **NTSC60 color depends on the sample rate.** A line is a whole number of samples, and
   only some rates leave NTSC its 227.5 subcarrier cycles per line. Use **13.5 or 18 MSPS**:
@@ -237,6 +260,8 @@ Two properties of the color signal, as an independent decoder sees it:
   15.36 and 30.72.
 - **The chroma is paler than the standard:** 71 % of the nominal saturation in PAL50 and
   67 % in NTSC60.
+
+Where the exact color matters, use `PAL625` or `NTSC525`.
 
 ---
 
@@ -347,7 +372,8 @@ sweep:
 
 1. **Composite field** (`video.py`): one field period of 288p/240p with correct line
    timing and vertical sync (50/60 Hz). For color, a subcarrier + burst + chroma are
-   added (U/V; for PAL — the V phase is switched line by line).
+   added (U/V; for PAL — the V phase is switched line by line). The interlaced
+   standards (`interlace.py`) are computed in continuous time, over 2 or 4 frames.
 2. **FM** (`fm.py`): `iq = exp(j·2π·∫ dev·v dt)`. Centering (subtracting the mean)
    ensures phase continuity at the seam of the cyclic buffer.
 3. **Cyclic buffer**: on a Pluto one field is uploaded as `tx_cyclic_buffer` and
@@ -496,14 +522,16 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-339 offline tests, no hardware required; three of them need an external decoder and are
+368 offline tests, no hardware required; eight of them need an external decoder and are
 skipped without it (below). They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and
 the continuity of the cyclic-buffer seam, multi-drone summation and its carrier
 spacing, the aliasing warnings, the transmitter effects (off means bit-identical, the
 baseline decays with the time constant asked for, the frame still tiles), the CNR,
-carrier offset and drift measured back from the files, scenario-engine runs against a recording sink
+carrier offset and drift measured back from the files, the interlaced standards (every
+pulse, the 25 Hz offset, the burst sequence, the seam of the loop), that the default
+signal is still that of v0.6.3, scenario-engine runs against a recording sink
 (sweep, the RF-off pause, tune-before-start ordering, power ramp, live power),
 IIO-layout detection on boards that rename their devices, the sample-rate path under
 each firmware profile, that `--firmware` actually reaches every device open, that a
@@ -534,6 +562,11 @@ Then, from this project's folder:
 ```bash
 FPV_CVBS_REPLAY=/path/to/AnalG3N/sdr/cvbs/cvbs_replay python -m pytest tests/test_decoder_loop.py
 ```
+
+Two more tests give the interlaced standards to the receiver of
+[OnAir-SDR](https://github.com/adswill/OnAir-SDR) (also GPL-3), `tools/atvtool.cpp`, found
+through `FPV_ATVTOOL` or the PATH. Its project has no build target for that tool (checked
+at commit `d751df2`), so it has to be linked by hand.
 
 ---
 

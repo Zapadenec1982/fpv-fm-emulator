@@ -15,6 +15,27 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.9.0 — 2026-12-16
+
+### Added
+- **Interlaced standards `PAL625` (625/50) and `NTSC525` (525/59.94)**, chosen like any
+  other standard: `--standard`, `standard:` in a scenario, the GUI's list. The default
+  stays the progressive PAL50. They have what the progressive ones simplify away: two
+  fields half a line apart, equalising and serrated pulses, finite edges, the nominal
+  levels of sync, burst and chroma, and the subcarrier in its exact ratio to the line
+  rate — with PAL's 25 Hz offset, V switch and four-field burst blanking.
+  - The ratios hold **at any sample rate**: edges are computed in continuous time and
+    only the whole loop is rounded to a sample. NTSC525 keeps its colour at 15.36 MSPS,
+    where NTSC60 loses it.
+  - The buffer is as long as the subcarrier takes to come round: 160 ms in PAL625
+    (12.8 MB at 20 MSPS), 66.7 ms in NTSC525 (5.3 MB). Not tried on a Pluto yet.
+- Checked with two decoders. OnAir-SDR's receiver locks to both with no bad field (it
+  never did to the progressive signals), reads 15625.00 and 15734.26 Hz, and returns the
+  colour bars within 1° of hue and 4 % of saturation. AnalG3N's does the same for
+  NTSC525; in PAL625 it takes the strongest chroma for FM clicks and washes four of the
+  bars out, which is a limit of that decoder.
+- A test that pins the default signal to samples taken from v0.6.3.
+
 ## 0.8.1 — 2026-12-16
 
 The signal and the options are unchanged.

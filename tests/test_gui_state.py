@@ -474,3 +474,12 @@ def test_building_the_window_raises_nothing_in_a_slot(qt_app, settings, monkeypa
     monkeypatch.setattr(sys, "excepthook", lambda kind, exc, tb: caught.append(exc))
     _window(settings)
     assert caught == []
+
+
+def test_an_interlaced_standard_is_described_by_its_real_buffer(qt_app, settings):
+    w = _window(settings)
+    w.cb_std.setCurrentText("PAL625")
+    assert "3200000" in w.lbl_read.text() and "160.0 ms" in w.lbl_read.text()
+    assert w._current_signal()["standard"] == "PAL625"
+    w._save_state()
+    assert _window(settings).cb_std.currentText() == "PAL625"

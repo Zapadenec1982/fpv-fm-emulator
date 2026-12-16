@@ -360,7 +360,7 @@ def _cmd_gen(args) -> int:
                           _vtx_from_args(args))
     n = write_iq(args.out, to_int16_iq(frame.iq), fs, opt)
     print(t("Wrote {n} samples ({ms} ms/frame) -> {out}",
-            n=n, ms=f"{frame.duration_s * 1e3:.2f}", out=args.out))
+            n=n, ms=f"{frame.duration_s * 1e3 / std.loop_frames:.2f}", out=args.out))
     print(t("  standard={std}, pattern={pattern}, fs={fs} MSPS",
             std=frame.std_name, pattern=frame.pattern, fs=f"{fs / 1e6:.2f}"))
     print(t("  deviation pp={dev} MHz, occupied bandwidth ~{bw} MHz",
@@ -475,7 +475,7 @@ def _cmd_tx(args) -> int:
         std = get_standard(sp.standard)
         reach = max((abs(o) for o in offsets), default=0.0)
         check_offset_aliasing(pats, std, fs, sp.deviation_pp_hz, reach + file_opt.max_offset_hz(
-            file_opt.seconds or std.frame_period_s), sp.vtx)
+            file_opt.seconds or std.loop_period_s), sp.vtx)
         for line in file_opt.describe(fs, args.out):
             print("  " + line)
     try:

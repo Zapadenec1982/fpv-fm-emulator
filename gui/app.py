@@ -390,6 +390,10 @@ class MainWindow(QtWidgets.QMainWindow):
         f = QtWidgets.QFormLayout(gb_sig)
         self.cb_std = QtWidgets.QComboBox()
         self.cb_std.addItems(list(STANDARDS.keys()))
+        self.cb_std.setToolTip(
+            t("PAL50 and NTSC60 are simplified progressive signals. PAL625 and NTSC525 "
+              "are interlaced, with the exact timing of the broadcast standards; their "
+              "buffer is 8 and 4 times longer."))
         self.cb_pattern = QtWidgets.QComboBox()
         self.cb_pattern.addItems(list_all_patterns())   # luma + color
         self.cb_pattern.currentTextChanged.connect(self._on_pattern_changed)
@@ -877,7 +881,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:   # noqa: BLE001 — malformed scenario: keep the panel alive
             std = get_standard(self.cb_std.currentText())
 
-        n = int(round(std.line_us * 1e-6 * fs)) * std.total_lines
+        n = std.loop_samples(fs)
         mb = n * 4 / 1e6  # complex int16 = 4 bytes/sample
         # alias_patterns, not `pattern`: a multi-drone run joins the names into
         # "color_bars+color_bars100", which is not a pattern, so asking about it
@@ -887,7 +891,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bw = occupied_bandwidth_hz(dev, video_bw)
         max_offset = max((abs(o) for o in offsets), default=0.0)
         file_opt = self._file_options(scen)
-        max_offset += file_opt.max_offset_hz(file_opt.seconds or std.frame_period_s)
+        max_offset += file_opt.max_offset_hz(file_opt.seconds or std.loop_period_s)
         if offsets:
             bw += max(offsets) - min(offsets)   # multi-drone span, as in signal_gen
         ok, warn = self.bands.check_reachable(freq, self.cb_hw.currentText())
@@ -906,7 +910,7 @@ class MainWindow(QtWidgets.QMainWindow):
                            std=std.name, pattern=pattern, dev=f"{dev/1e6:.2f}"))
         lines += [
             t("Frame:       {n} samples · {ms} ms · buffer ~{mb} MB",
-              n=n, ms=f"{std.frame_period_s*1e3:.1f}", mb=f"{mb:.2f}"),
+              n=n, ms=f"{std.loop_period_s*1e3:.1f}", mb=f"{mb:.2f}"),
             t("Occupied bandwidth ~{bw} MHz (fs={fs} MSPS){alias}",
               bw=f"{bw/1e6:.1f}", fs=f"{fs/1e6:.1f}", alias=alias),
             t("Line rate:   {khz} kHz", khz=f"{std.line_rate_hz/1e3:.2f}"),
@@ -976,7 +980,7 @@ class MainWindow(QtWidgets.QMainWindow):
         reach = max((abs(o) for o in view["offsets_hz"]), default=0.0)
         check_offset_aliasing(
             view["alias_patterns"], std, fs, view["dev"],
-            reach + opt.max_offset_hz(opt.seconds or std.frame_period_s), view["vtx"])
+            reach + opt.max_offset_hz(opt.seconds or std.loop_period_s), view["vtx"])
 
     #: «HW range» presets that describe a Pluto, and the one that describes a HackRF
     _PLUTO_HW = ("hacked", "stock")

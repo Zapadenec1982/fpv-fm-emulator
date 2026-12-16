@@ -183,6 +183,7 @@ CATALOG_UK: Dict[str, str] = {
     "Color burst": "Кольоровий burst",
     "Color patterns:  {items}   (requires fs >= ~13 MSPS)": "Кольорові патерни:  {items}   (потрібна fs >= ~13 MSPS)",
     "Deviation:": "Девіація:",
+    "PAL50 and NTSC60 are simplified progressive signals. PAL625 and NTSC525 are interlaced, with the exact timing of the broadcast standards; their buffer is 8 and 4 times longer.": "PAL50 і NTSC60 — спрощені прогресивні сигнали. PAL625 і NTSC525 — черезрядкові, з точними таймінгами мовних стандартів; їхній буфер у 8 і 4 рази довший.",
     "File output": "Запис у файл",
     "Length:": "Тривалість:",
     "one frame": "один кадр",
