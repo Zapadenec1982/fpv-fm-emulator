@@ -36,7 +36,7 @@ from fpv_emulator.video import (
     list_all_patterns,
     render_pattern_image,
 )
-from fpv_emulator.vtx import VtxEffects
+from fpv_emulator.vtx import VtxEffects, parse_sound
 
 try:
     # shared aliasing criterion — keeps the readout and the generator from disagreeing
@@ -146,6 +146,7 @@ _STATE_TYPES = {
     "band": str, "channel": str, "firmware": str, "hw": str,
     "standard": str, "pattern": str, "mode": str,
     "freq": float, "fs": float, "dev": float, "ac_tau": float,
+    "inverted": _as_bool, "preemphasis": _as_bool, "sound": str,
     "noise": _as_bool, "cnr": float, "cfo": float, "drift": float, "seconds": float,
     "gain": int, "burst": _as_bool, "verbose": _as_bool,
 }
@@ -420,6 +421,23 @@ class MainWindow(QtWidgets.QMainWindow):
               "fits the one real transmitter measured. Smaller is a harsher test: at "
               "0.3 ms the shift is as high as the sync pulse itself."))
         self.sp_ac.valueChanged.connect(self._update_readouts)
+        self.cb_sound = QtWidgets.QComboBox()
+        self.cb_sound.addItem(t("off"), "")
+        for mhz in ("6.0", "6.5", "6.0,6.5"):       # as the CLI takes them
+            self.cb_sound.addItem(mhz.replace(",", " + ") + " " + t("MHz"), mhz)
+        self.cb_sound.setToolTip(
+            t("FM sound subcarrier with a 1 kHz tone, at the level the RTC6705 "
+              "transmitter chip gives it. It widens the signal to about 20 MHz."))
+        self.cb_sound.currentIndexChanged.connect(self._update_readouts)
+        self.chk_inverted = QtWidgets.QCheckBox(t("Inverted video"))
+        self.chk_inverted.setToolTip(
+            t("The sync tip becomes the highest frequency instead of the lowest."))
+        self.chk_inverted.toggled.connect(self._update_readouts)
+        self.chk_preemphasis = QtWidgets.QCheckBox(t("CCIR 405 pre-emphasis"))
+        self.chk_preemphasis.setToolTip(
+            t("Detail gains about 3 dB and large areas lose 10 to 11 dB of deviation. "
+              "The receiver has to undo it."))
+        self.chk_preemphasis.toggled.connect(self._update_readouts)
         self.chk_burst = QtWidgets.QCheckBox(t("Color burst"))
         self.cb_std.currentIndexChanged.connect(self._update_readouts)
         f.addRow(t("Standard:"), self.cb_std)
@@ -427,6 +445,9 @@ class MainWindow(QtWidgets.QMainWindow):
         f.addRow(t("Sample rate:"), self.sp_fs)
         f.addRow(t("Deviation:"), self.sp_dev)
         f.addRow(t("AC coupling:"), self.sp_ac)
+        f.addRow(t("Sound:"), self.cb_sound)
+        f.addRow(self.chk_inverted)
+        f.addRow(self.chk_preemphasis)
         f.addRow(self.chk_burst)
         col.addWidget(gb_sig)
 
@@ -553,6 +574,9 @@ class MainWindow(QtWidgets.QMainWindow):
             "fs": self.sp_fs.value(),
             "dev": self.sp_dev.value(),
             "ac_tau": self.sp_ac.value(),
+            "inverted": self.chk_inverted.isChecked(),
+            "preemphasis": self.chk_preemphasis.isChecked(),
+            "sound": self.cb_sound.currentData(),
             "noise": self.chk_noise.isChecked(),
             "cnr": self.sp_cnr.value(),
             "cfo": self.sp_cfo.value(),
@@ -654,6 +678,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.chk_burst.setChecked(bool(state.get("burst")))
         self.chk_noise.setChecked(bool(state.get("noise")))
+        self.chk_inverted.setChecked(bool(state.get("inverted")))
+        self.chk_preemphasis.setChecked(bool(state.get("preemphasis")))
+        self.cb_sound.setCurrentIndex(max(0, self.cb_sound.findData(state.get("sound") or "")))
         self.chk_verbose.setChecked(bool(state.get("verbose")))
 
         gain = int(state.get("gain", self.sl_gain.value()))
@@ -745,8 +772,14 @@ class MainWindow(QtWidgets.QMainWindow):
             "deviation_pp_hz": self.sp_dev.value() * 1e6,
             "gain_db": float(self.sl_gain.value()),
             "color_burst": self.chk_burst.isChecked(),
-            "ac_tau_ms": self.sp_ac.value(),
+            **self._current_vtx().to_dict(),
         }
+
+    def _current_vtx(self) -> VtxEffects:
+        return VtxEffects(ac_tau_ms=self.sp_ac.value(),
+                          inverted=self.chk_inverted.isChecked(),
+                          preemphasis=self.chk_preemphasis.isChecked(),
+                          sound_mhz=parse_sound(self.cb_sound.currentData()))
 
     def _current_file(self) -> dict:
         """The «File output» group as a scenario's file: block."""
@@ -817,7 +850,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "pattern": str(sig.get("pattern", "color_bars")),
             "fs": float(sig.get("sample_rate", 20e6)),
             "dev": float(sig.get("deviation_pp_hz", 6e6)),
-            "vtx": VtxEffects(ac_tau_ms=float(sig.get("ac_tau_ms") or 0.0)),
+            "vtx": VtxEffects.from_dict(sig),
             "offsets_hz": [],
             "channel": None,
             "freq_hz": None,
@@ -859,7 +892,7 @@ class MainWindow(QtWidgets.QMainWindow):
             pattern = self.cb_pattern.currentText()
             fs = self.sp_fs.value() * 1e6
             dev = self.sp_dev.value() * 1e6
-            vtx = VtxEffects(ac_tau_ms=self.sp_ac.value())
+            vtx = self._current_vtx()
             freq = self.sp_freq.value() * 1e6
             alias_patterns = [pattern]
         else:
@@ -887,7 +920,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # "color_bars+color_bars100", which is not a pattern, so asking about it
         # answered "monochrome" and understated the width by 7.9 MHz — enough to
         # withhold the too-wide warning below on exactly the colour multi-drone runs.
-        video_bw = video_bandwidth_hz(alias_patterns, std)
+        video_bw = video_bandwidth_hz(alias_patterns, std, vtx)
         bw = occupied_bandwidth_hz(dev, video_bw)
         max_offset = max((abs(o) for o in offsets), default=0.0)
         file_opt = self._file_options(scen)
@@ -915,8 +948,7 @@ class MainWindow(QtWidgets.QMainWindow):
               bw=f"{bw/1e6:.1f}", fs=f"{fs/1e6:.1f}", alias=alias),
             t("Line rate:   {khz} kHz", khz=f"{std.line_rate_hz/1e3:.2f}"),
         ]
-        if vtx.ac_tau_ms:
-            lines.append(t("AC coupling: {tau} ms", tau=f"{vtx.ac_tau_ms:g}"))
+        lines += vtx.describe()
         lines += file_opt.describe(fs, self.ed_file.text())
         if bw > fs:
             lines.append(t("⚠ Occupied bandwidth is wider than the sample rate — "
@@ -957,7 +989,8 @@ class MainWindow(QtWidgets.QMainWindow):
         drones = ((scenario or {}).get("multi_drone") or {}).get("drones") or []
         offsets = [float(d.get("offset_mhz", 0.0)) * 1e6 for d in drones]
         pats = [str(d.get("pattern", "")) for d in drones] or                [str(sig.get("pattern", self.cb_pattern.currentText()))]
-        return required_rf_bandwidth_hz(dev, video_bandwidth_hz(pats, std), offsets, fs)
+        vtx = self._current_vtx() if scenario is None else VtxEffects.from_dict(sig)
+        return required_rf_bandwidth_hz(dev, video_bandwidth_hz(pats, std, vtx), offsets, fs)
 
     def _make_sink(self, fs: float, scenario: dict | None = None):
         kind = self.cb_backend.currentText()
@@ -1207,7 +1240,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_backend_controls()
         # in scenario mode the YAML file owns the whole Signal group
         manual_signal = (not running) and (not scenario_mode)
-        for w in (self.cb_std, self.cb_pattern, self.sp_fs, self.sp_dev, self.sp_ac):
+        for w in (self.cb_std, self.cb_pattern, self.sp_fs, self.sp_dev, self.sp_ac,
+                  self.cb_sound, self.chk_inverted, self.chk_preemphasis):
             w.setEnabled(manual_signal)
         self.gb_file.setEnabled(manual_signal)      # the scenario's file: block rules
         self.gb_sig.setToolTip(

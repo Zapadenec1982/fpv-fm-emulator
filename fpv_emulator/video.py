@@ -65,6 +65,11 @@ class VideoStandard:
         return 1.0 / self.fps
 
     @property
+    def system_lines(self) -> int:
+        """Lines of the broadcast system it belongs to: 625 (50 Hz) or 525 (60 Hz)."""
+        return 625 if self.line_us >= 63.8 else 525
+
+    @property
     def loop_frames(self) -> int:
         """Frames in the generated buffer: one, or with interlace as many as the
         subcarrier needs to come round."""

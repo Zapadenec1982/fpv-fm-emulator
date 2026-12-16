@@ -52,19 +52,19 @@ _VIDEO_BW_HZ = 1.5e6
 MAX_TX_RF_BANDWIDTH_HZ = 40e6
 
 
-def video_bandwidth_hz(patterns, std) -> float:
+def video_bandwidth_hz(patterns, std, vtx: VtxEffects = IDEAL) -> float:
     """Video baseband width for one or more patterns sharing a carrier set.
 
-    Chroma widens it as soon as ONE pattern is a colour pattern. Takes the list
+    A sound subcarrier lies above the video and sets the width if there is one. Chroma widens it as soon as ONE pattern is a colour pattern. Takes the list
     rather than a name, because a multi-drone run joins the names for display
     ("color_bars+color_bars100") and that string is not a pattern — asking
     is_color_pattern() about it quietly answers "no" and understates the width.
     """
     if isinstance(patterns, str):
         patterns = [patterns]
-    if any(is_color_pattern(p) for p in patterns):
-        return std.color_subcarrier_hz + 1.0e6
-    return _VIDEO_BW_HZ
+    video = (std.color_subcarrier_hz + 1.0e6 if any(is_color_pattern(p) for p in patterns)
+             else _VIDEO_BW_HZ)
+    return max(video, vtx.sound_top_hz)
 
 
 def required_rf_bandwidth_hz(deviation_pp_hz: float, video_bw_hz: float,
@@ -190,12 +190,12 @@ def would_alias(pattern: str, std: VideoStandard, fs: float, deviation_pp_hz: fl
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                composite = vtx.apply(_composite_for(pattern, std, fs), fs)
+                composite = vtx.apply(_composite_for(pattern, std, fs), fs, std.system_lines)
         except (KeyError, ValueError):
             return False, 0.0
         factor = _excursion_factor(composite)
         _EXCURSION_CACHE[key] = factor
-    peak = deviation_pp_hz * factor + abs(max_offset_hz)
+    peak = deviation_pp_hz * factor + vtx.sound_peak_hz + abs(max_offset_hz)
     return bool(peak > _ALIAS_LIMIT_REL * fs), peak
 
 
@@ -230,19 +230,18 @@ def generate_frame_iq(
     check_nyquist(deviation_pp_hz, fs)
     if is_color_pattern(pattern):
         composite = generate_composite_color(pattern, std, fs)
-        video_bw = std.color_subcarrier_hz + 1.0e6   # chroma widens the occupied bandwidth
     else:
         composite = generate_composite(pattern, std, fs, color_burst=color_burst)
-        video_bw = _VIDEO_BW_HZ
-    composite = vtx.apply(composite, fs)
+    composite = vtx.apply(composite, fs, std.system_lines)
     # the REAL aliasing criterion: fm_modulate centres the composite, so the peak
     # excursion is deviation_pp * max|v - mean|, not deviation_pp/2 (check_nyquist)
     factor = _excursion_factor(composite)
     if is_color_pattern(pattern) or not color_burst:
         _EXCURSION_CACHE[(pattern, std.name, float(fs), vtx)] = factor   # prime would_alias()
-    _warn_aliasing(pattern, deviation_pp_hz * factor, fs, stacklevel=2)
-    iq = fm_modulate(composite, fs, deviation_pp_hz, amplitude=1.0, center=True)
-    bw = occupied_bandwidth_hz(deviation_pp_hz, video_bw)
+    _warn_aliasing(pattern, deviation_pp_hz * factor + vtx.sound_peak_hz, fs, stacklevel=2)
+    iq = fm_modulate(composite, fs, deviation_pp_hz, amplitude=1.0, center=True,
+                     extra_hz=vtx.sound_hz(composite.size, fs))
+    bw = occupied_bandwidth_hz(deviation_pp_hz, video_bandwidth_hz(pattern, std, vtx))
     return FrameSignal(
         iq=iq,
         fs=fs,
@@ -284,7 +283,7 @@ def generate_multi_drone_iq(
     check_nyquist(deviation_pp_hz, fs, max_offset_hz=max_offset)
 
     # chroma widens the occupied bandwidth as soon as ONE carrier is a color pattern
-    video_bw = video_bandwidth_hz([d.pattern for d in drones], std)
+    video_bw = video_bandwidth_hz([d.pattern for d in drones], std, vtx)
     bw = occupied_bandwidth_hz(deviation_pp_hz, video_bw)
 
     # Two carriers that sit too close stop being two targets: measured on the
@@ -316,6 +315,7 @@ def generate_multi_drone_iq(
     # one, not drones[0].std) — computed arithmetically, without generating it
     n = std.loop_samples(fs)
     acc = np.zeros(n, dtype=np.complex64)
+    sound = vtx.sound_hz(n, fs)
 
     for d in drones:
         d_std = d.std or std
@@ -330,12 +330,13 @@ def generate_multi_drone_iq(
             reps = int(np.ceil(n / comp.size))
             comp = np.tile(comp, reps)[:n]
         # after the fit: the effects rely on the period being the buffer's
-        comp = vtx.apply(comp, fs)
+        comp = vtx.apply(comp, fs, d_std.system_lines)
         # true excursion of THIS carrier (waveform + its own offset)
         check_waveform_aliasing(comp, d.pattern, deviation_pp_hz, fs,
-                                max_offset_hz=d.offset_hz)
+                                max_offset_hz=abs(d.offset_hz) + vtx.sound_peak_hz)
         amp = 10.0 ** (d.level_db / 20.0)
-        iq = fm_modulate(comp, fs, deviation_pp_hz, amplitude=amp, center=True)
+        iq = fm_modulate(comp, fs, deviation_pp_hz, amplitude=amp, center=True,
+                         extra_hz=sound)
         if abs(d.offset_hz) > 0:
             iq = frequency_shift(iq, fs, d.offset_hz)
         acc += iq

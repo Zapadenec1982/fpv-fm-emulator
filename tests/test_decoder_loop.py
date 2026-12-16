@@ -44,10 +44,10 @@ def _program(name, variable):
     return shutil.which(name) or pytest.skip(f"no {name}: set {variable} to run this test")
 
 
-def _gen(path, std, fs, seconds):
+def _gen(path, std, fs, seconds, *extra):
     assert cli.main(["gen", "--pattern", "color_bars", "--standard", std,
                      "--sample-rate", str(fs), "--seconds", str(seconds),
-                     "--out", str(path)]) == 0
+                     "--out", str(path), *extra]) == 0
 
 
 # ------------------------- from our file to its input ------------------------
@@ -105,11 +105,11 @@ def _decode(tmp_path, std, fs):
     return _read_ppm(fields[0]), said[FIELD]
 
 
-def _decode_onair(tmp_path, std, fs):
+def _decode_onair(tmp_path, std, fs, *extra):
     """(picture, summary) by OnAir: it takes the IQ itself and demodulates it."""
     decoder = _program("atvtool", "FPV_ATVTOOL")
     iq, cs8 = tmp_path / "a.iq", tmp_path / "a.cs8"
-    _gen(iq, std, fs, 1.0)
+    _gen(iq, std, fs, 1.0, *extra)
     (np.fromfile(iq, dtype=np.int16) // 2 ** 8).astype(np.int8).tofile(cs8)
     run = subprocess.run([decoder, "rx", str(cs8), "--rate", f"{fs / 1e6:g}", "--format",
                           "cs8", "--fm", "--ppm", str(tmp_path / "p")],
@@ -211,6 +211,14 @@ def test_a_broadcast_receiver_locks_to_the_interlaced_standards(tmp_path, std, r
     # it takes off 7.5 IRE of black level that this signal does not have: the colours
     # come out up to 2 % darker in NTSC, within the tolerance
     _check(img, std, 5)
+
+
+def test_a_real_transmitter_does_not_disturb_the_receiver(tmp_path):
+    """Sound and AC coupling at their real values: the same picture."""
+    img, summary = _decode_onair(tmp_path, "NTSC525", 20e6,
+                                 "--ac-tau-ms", "13", "--sound-mhz", "6.0,6.5")
+    assert "525/59.94" in summary and "bad 0" in summary
+    _check(img, "NTSC525", 5)
 
 
 def test_the_adapter_keeps_the_signal(tmp_path):

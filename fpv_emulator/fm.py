@@ -6,6 +6,8 @@ deviation. The envelope is constant (|iq| = const), just like a real FM transmit
 """
 from __future__ import annotations
 
+from typing import Optional
+
 import numpy as np
 
 
@@ -15,6 +17,7 @@ def fm_modulate(
     deviation_pp_hz: float,
     amplitude: float = 1.0,
     center: bool = True,
+    extra_hz: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """FM modulation.
 
@@ -26,6 +29,7 @@ def fm_modulate(
     amplitude  : envelope amplitude (1.0 = full scale)
     center     : remove the mean (so the carrier sits in the middle of the
                  occupied bandwidth)
+    extra_hz   : added to the instantaneous frequency as it is, Hz (a sound subcarrier)
 
     Returns
     -------
@@ -36,6 +40,8 @@ def fm_modulate(
         v = v - v.mean()
     # instantaneous frequency deviation: 1 Vpp -> deviation_pp_hz
     inst_freq = deviation_pp_hz * v
+    if extra_hz is not None:
+        inst_freq = inst_freq + extra_hz
     # integral of frequency -> phase
     phase = 2.0 * np.pi * np.cumsum(inst_freq) / fs
     iq = amplitude * np.exp(1j * phase)

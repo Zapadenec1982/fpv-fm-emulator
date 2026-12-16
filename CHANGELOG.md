@@ -15,6 +15,23 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.10.0 — 2026-12-16
+
+### Added
+- **Three more transmitter effects**, all off by default, on every command that makes a
+  signal, in scenarios (`signal:`) and in the GUI:
+  - **inverted video** — `--inverted`, `inverted: true`: the sync tip is the highest
+    frequency instead of the lowest;
+  - **CCIR 405 pre-emphasis** — `--preemphasis`, `preemphasis: true`: ITU-R F.405-1, the
+    525- or 625-line curve by the standard. Checked in amplitude and phase against the
+    example network the Recommendation prints;
+  - **sound subcarrier** — `--sound-mhz 6.0`, `6.5` or `6.0,6.5`, `sound_mhz: 6.5`: an FM
+    subcarrier with a 1 kHz tone and ±25 kHz, 27.5 dB below the carrier, the middle of
+    what the RTC6705 datasheet gives. The TX filter is widened for it.
+  - `--no-inverted`, `--no-preemphasis` and `--sound-mhz 0` switch off what a scenario file
+    switches on.
+- `tx` prints the transmitter effects that are on, as `gen` does.
+
 ## 0.9.0 — 2026-12-16
 
 ### Added

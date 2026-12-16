@@ -58,7 +58,7 @@ class SignalParams:
             # tx_hardwaregain accepts -89..0 only — never hand libiio errno 22
             gain_db=clamp_gain(-10.0 if gain is None else gain),
             color_burst=bool(d.get("color_burst", False)),
-            vtx=VtxEffects(ac_tau_ms=float(d.get("ac_tau_ms") or 0.0)),
+            vtx=VtxEffects.from_dict(d),
         )
 
 

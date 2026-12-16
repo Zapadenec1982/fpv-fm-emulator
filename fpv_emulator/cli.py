@@ -40,7 +40,7 @@ from .signal_gen import (
     video_bandwidth_hz,
 )
 from .video import get_standard, list_all_patterns, list_color_patterns, list_patterns
-from .vtx import VtxEffects
+from .vtx import VtxEffects, parse_sound
 
 
 def _fmt_event(e: dict) -> str:
@@ -187,11 +187,31 @@ def _non_negative(text: str) -> float:
     return value
 
 
-def _vtx_from_args(args) -> VtxEffects:
-    return VtxEffects(ac_tau_ms=args.ac_tau_ms or 0.0)
+def _sound(text: str):
+    """argparse type: a sound subcarrier or both, 0 for none."""
+    try:
+        return list(parse_sound(text))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
+_VTX_KEYS = [f.name for f in dataclasses.fields(VtxEffects)]
 _FILE_KEYS = [f.name for f in dataclasses.fields(FileOptions)]
+
+
+def _vtx_args(args) -> dict:
+    """The transmitter effects given on the command line, keyed as in signal:."""
+    return {k: getattr(args, k) for k in _VTX_KEYS if getattr(args, k) is not None}
+
+
+def _vtx_from_args(args) -> VtxEffects:
+    return VtxEffects.from_dict(_vtx_args(args))
+
+
+def _vtx_meta(args) -> dict:
+    """The same for the header of a CSV, where a list would read badly."""
+    vtx = _vtx_from_args(args)
+    return {**vtx.to_dict(), "sound_mhz": "+".join(map(str, vtx.sound_mhz)) or 0}
 
 
 def _file_args(args) -> dict:
@@ -239,7 +259,7 @@ def cmd_bench_tx(args) -> int:
         write_csv(args.out, trials, {
             "measurement": "command_to_rf", "uri": args.uri,
             "freq_mhz": freq_hz / 1e6, "sample_rate": fs, "pattern": args.pattern,
-            "standard": args.standard, "ac_tau_ms": args.ac_tau_ms or 0.0,
+            "standard": args.standard, **_vtx_meta(args),
             "tx_gain_db": args.gain,
             "buffer_samples": buf.size,
         })
@@ -282,7 +302,7 @@ def _cmd_latency(args) -> int:
         "pattern_re": args.pattern_re, "confirm_re": args.confirm_re,
         "freq_mhz": freq_hz / 1e6, "sample_rate": fs,
         "video_pattern": args.pattern, "standard": args.standard,
-        "ac_tau_ms": args.ac_tau_ms or 0.0,
+        **_vtx_meta(args),
         "tx_gain_db": args.gain, "gain_list": args.gain_list,
         "offset_ms": args.offset_ms, "gap_s": args.gap,
     }
@@ -365,9 +385,7 @@ def _cmd_gen(args) -> int:
             std=frame.std_name, pattern=frame.pattern, fs=f"{fs / 1e6:.2f}"))
     print(t("  deviation pp={dev} MHz, occupied bandwidth ~{bw} MHz",
             dev=f"{frame.deviation_pp_hz / 1e6:.2f}", bw=f"{frame.occupied_bw_hz / 1e6:.1f}"))
-    if args.ac_tau_ms:
-        print("  " + t("AC coupling: {tau} ms", tau=f"{args.ac_tau_ms:g}"))
-    for line in opt.describe(fs, args.out):
+    for line in _vtx_from_args(args).describe() + opt.describe(fs, args.out):
         print("  " + line)
     return 0
 
@@ -439,8 +457,9 @@ def _cmd_tx(args) -> int:
 
     # Given with --scenario it overrides the file: accepted and then ignored would
     # be worse than either. None means "not given", so a file's own value stands.
-    if args.ac_tau_ms is not None:
-        scenario["signal"] = {**(scenario.get("signal") or {}), "ac_tau_ms": args.ac_tau_ms}
+    given = _vtx_args(args)
+    if given:
+        scenario["signal"] = {**(scenario.get("signal") or {}), **given}
 
     # Likewise for the file options, key by key. On another backend they can only be
     # a mistake: the run would be clean and look as if it were not.
@@ -460,7 +479,7 @@ def _cmd_tx(args) -> int:
     offsets = [float(d.get("offset_mhz", 0.0)) * 1e6 for d in drones]
     pats = [str(d.get("pattern", "")) for d in drones] or [sp.pattern]
     rf_bw = required_rf_bandwidth_hz(
-        sp.deviation_pp_hz, video_bandwidth_hz(pats, get_standard(sp.standard)),
+        sp.deviation_pp_hz, video_bandwidth_hz(pats, get_standard(sp.standard), sp.vtx),
         offsets, fs)
     cfg = TxConfig(fs=fs, freq_hz=0.0, gain_db=sp.gain_db, uri=args.uri,
                    rf_bw_hz=rf_bw, device=args.device,
@@ -471,6 +490,8 @@ def _cmd_tx(args) -> int:
     runner = ScenarioRunner(sink, bt, on_event=lambda e: print(_fmt_event(e)))
     print(t("Backend: {backend}  |  fs={fs} MSPS  |  scenario: {name}",
             backend=args.backend, fs=f"{fs / 1e6:.2f}", name=t(scenario.get("name", ""))))
+    for line in sp.vtx.describe():
+        print("  " + line)
     if args.backend == "file":
         std = get_standard(sp.standard)
         reach = max((abs(o) for o in offsets), default=0.0)
@@ -514,6 +535,16 @@ def build_parser() -> argparse.ArgumentParser:
         help=t("AC-coupled transmitter: time constant of the baseline drift after the "
                "vertical sync, ms; 0 = off (default). About 13 fits the one real "
                "transmitter measured"))
+    vtx_parent.add_argument(
+        "--inverted", action=argparse.BooleanOptionalAction, default=None,
+        help=t("inverted video: the sync tip is the highest frequency instead of the lowest"))
+    vtx_parent.add_argument(
+        "--preemphasis", action=argparse.BooleanOptionalAction, default=None,
+        help=t("video pre-emphasis by CCIR 405 (ITU-R F.405-1)"))
+    vtx_parent.add_argument(
+        "--sound-mhz", type=_sound, default=None, metavar="MHZ",
+        help=t("FM sound subcarrier with a 1 kHz tone: 6.0, 6.5 or both as 6.0,6.5; "
+               "0 = off (default)"))
     # What happens to the signal on its way into a file. None = not given, so that
     # a scenario's own file: block is overridden key by key.
     file_parent = argparse.ArgumentParser(add_help=False)

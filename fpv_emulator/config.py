@@ -10,6 +10,7 @@ import yaml
 
 from .i18n import t
 from .iqfile import FileOptions
+from .vtx import VtxEffects
 
 _VALID_TYPES = {"static", "sweep", "power_ramp", "multi_drone"}
 
@@ -155,6 +156,7 @@ def validate_scenario(data: Dict[str, Any]) -> None:
         _require_positive(signal, "sample_rate", 20e6)
         _require_positive(signal, "deviation_pp_hz", 7e6)
         _require_non_negative(signal, "ac_tau_ms", 0.0)   # 0 = off
+        VtxEffects.from_dict(signal)                      # names the bad field
         # Three of the shipped scenarios sat at 8-10 MSPS for months, left over from
         # before the colour work, and radiated a signal no detector was going to
         # recognise — strong on a spectrum analyser, invisible as FPV video. Nothing

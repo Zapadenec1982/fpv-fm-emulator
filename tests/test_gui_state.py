@@ -410,6 +410,35 @@ def test_ac_coupling_is_locked_on_air_and_in_a_scenario(qt_app, settings):
     assert not w.sp_ac.isEnabled()
 
 
+def test_the_other_effects_are_off_at_first_and_survive_a_restart(qt_app, settings):
+    from fpv_emulator.vtx import VtxEffects
+    w = _window(settings)
+    assert VtxEffects.from_dict(w._current_signal()) == VtxEffects()
+    w.chk_inverted.setChecked(True)
+    w.chk_preemphasis.setChecked(True)
+    w.cb_sound.setCurrentIndex(w.cb_sound.findData("6.0,6.5"))
+    want = VtxEffects(inverted=True, preemphasis=True, sound_mhz=(6.0, 6.5))
+    assert VtxEffects.from_dict(w._current_signal()) == want
+    for line in ("Inverted video", "CCIR 405", "6.0 + 6.5 MHz, -27.5 dBc"):
+        assert line in w.lbl_read.text()
+    w._save_state()
+    again = _window(settings)
+    assert again._current_vtx() == want
+    again._set_running(True)
+    for widget in (again.chk_inverted, again.chk_preemphasis, again.cb_sound):
+        assert not widget.isEnabled(), "the running signal would not follow it"
+
+
+def test_the_sound_carrier_is_inside_the_filter_the_board_gets(qt_app, settings):
+    w = _window(settings)
+    w.cb_pattern.setCurrentText("black")
+    w.sp_fs.setValue(40.0)
+    narrow = w._rf_bw_for(w._build_scenario(), 40e6)
+    w.cb_sound.setCurrentIndex(w.cb_sound.findData("6.5"))
+    assert w._rf_bw_for(w._build_scenario(), 40e6) == pytest.approx(7e6 + 2 * 6.525e6)
+    assert narrow < 12e6
+
+
 # ------------------------------- file output --------------------------------
 def test_the_file_options_survive_a_restart(qt_app, settings):
     w = _window(settings)
