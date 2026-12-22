@@ -10,6 +10,23 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ![Main application window](docs/screenshot.png)
 
+**What it can do**
+
+- **Signal:** progressive PAL50 / NTSC60 for detectors, interlaced PAL625 / NTSC525 with exact
+  broadcast timing for decoders; 12 test patterns, or [your own image or video](#image-or-video-instead-of-the-pattern).
+- **Like a real transmitter,** each as an option: [AC coupling, sound subcarrier, inverted
+  video, CCIR 405 pre-emphasis](#transmitter-effects). How close it comes is measured against
+  recordings of a real VTX: [docs/vtx-calibration.md](docs/vtx-calibration.md).
+- **On air:** Pluto and compatible boards, HackRF One, and others through SoapySDR
+  ([list](#supported-sdrs)). Power changes while transmitting; Start on a Pluto checks that
+  the board really plays the signal and that its transmit oscillator is on.
+- **Scenarios:** a single carrier, a sweep across channels or bands with pauses, a power
+  ramp, several drones at once ([YAML](#scenarios-yaml)).
+- **Into a file:** IQ of any length, with noise at a given CNR, carrier offset and drift, to
+  find where a detector or a decoder [loses the signal](#files-for-weak-signal-tests).
+- **GUI and command line,** in English and Ukrainian, on Windows and Linux. Without an SDR,
+  the file output, the previews and the tests still work.
+
 > This is a **bench test-signal generator**. It transmits over the air — use it only
 > in a shielded environment / on permitted frequencies, with the proper approvals.
 > Responsibility for on-air operation rests with the operator.
@@ -20,7 +37,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 1. **[⬇ Download ZIP — v0.11.2](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.2.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
-   ([all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
+   ([what is new](https://github.com/Zapadenec1982/fpv-fm-emulator/releases/latest) · [all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
 2. **Extract** the archive into a convenient folder (e.g. `C:\Projects\fpv-fm-emulator`).
    ⚠️ Extract it properly — running from inside the ZIP will not work.
@@ -52,7 +69,7 @@ the camera. An FPV detector receives that FM video and detects the presence of a
 The emulator reproduces exactly that signal:
 
 ```
-color test pattern → composite video (CVBS, PAL50/NTSC60) → FM → IQ → Pluto / HackRF TX
+test pattern, image or video → composite video (CVBS, PAL or NTSC) → FM → IQ → SDR or file
 ```
 
 **Important (verified on a real detector):** the detector looks not only at power
@@ -173,6 +190,11 @@ It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
   once per session instead of on every Start.
 - **Language:** a selector in the **Output** panel switches the interface between
   English and Ukrainian.
+
+Here an image goes into a file as PAL625, with AC coupling, sound, noise and a carrier
+offset:
+
+![An image written to a file with transmitter effects and noise](docs/screenshot-file.png)
 
 **The window reopens where you left it.** Every setting — backend, URI, HackRF serial
 and amplifier, band and channel, carrier, standard, pattern, image or video file, sample rate, deviation,
@@ -530,7 +552,7 @@ with the `--backend` flag (CLI) or in the GUI.
 
 | Backend | Devices | Notes |
 |---------|----------|----------|
-| `pluto` | ADALM-Pluto / Pluto+ | native (pyadi-iio/libiio), cyclic buffer inside the device |
+| `pluto` | ADALM-Pluto / Pluto+ and compatible (a Nano PlutoSDR on [Tezuka](#firmware-profiles) is in use here) | native (pyadi-iio/libiio), cyclic buffer inside the device |
 | `hackrf` | **HackRF One** | native (libhackrf, no SoapySDR); the host loops the frame |
 | `soapy` | **LimeSDR, BladeRF, USRP**, Pluto, HackRF and others | via SoapySDR; the host streams the frame continuously. For a HackRF, `hackrf` needs no SoapySDR |
 | `file` | any (offline) | IQ written to `.iq`/`.npy`, optionally [with noise and a carrier offset](#files-for-weak-signal-tests) |
@@ -660,6 +682,11 @@ at commit `d751df2`), so it has to be linked by hand.
 - **A transmitter that reports success can be silent.** `tx()` returns without error
   while the DMA never starts. The sink verifies through digital loopback and retries,
   because everything measured downstream of an unnoticed silent transmitter is wrong.
+  The buffer can also play with the transmit oscillator switched off, so that is checked
+  too.
+- **Stop can fail in silence as well.** A Nano on Tezuka went on playing the last buffer after
+  it was destroyed. Stop switches the oscillator off first and then makes sure that the
+  buffer is quiet.
 - **A HackRF's rating is not its limit — but its process must not be killed.** Rated to
   6 GHz, it reached the detector at 6500, 7000 and 7250 MHz at full power here. Killed
   mid-transmission, though, it stays in TX and answers "not found" until RESET: stop

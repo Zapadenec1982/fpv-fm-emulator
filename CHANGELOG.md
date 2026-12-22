@@ -42,6 +42,10 @@ error dialog, at the top of `probe`, and via `--version`.
   installing libxcb. It now shows where the program stopped and its version; the libxcb
   advice appears only when Qt reports a missing display plugin.
 
+### Documented
+- An overview of the features at the top of the README, and new screenshots, in English and
+  Ukrainian each.
+
 ## 0.11.1 — 2026-12-16
 
 ### Added
