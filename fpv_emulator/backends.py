@@ -204,6 +204,122 @@ def available_text(sdr, phy_name: str, attr: str) -> str:
     return ""
 
 
+def without_frames(exc: BaseException) -> BaseException:
+    """``exc`` without its tracebacks, for keeping it after the except block.
+
+    A traceback holds the frames the exception went through, and theirs hold the pyadi
+    object. An exception kept in a local variable of one of those frames makes a cycle, so
+    the board's context outlives every ``del`` until the garbage collector finds it.
+    """
+    seen, todo = set(), [exc]
+    while todo:
+        e = todo.pop()
+        if e is not None and id(e) not in seen:
+            seen.add(id(e))
+            e.__traceback__ = None
+            todo += [e.__cause__, e.__context__]
+    return exc
+
+
+def release_buffers(sdr) -> None:
+    """Destroy both buffers of a pyadi object while its context is still open.
+
+    libiio reads the context when it destroys a buffer. Left to the garbage collector,
+    the context may go first, and then the process dies inside iio_buffer_destroy().
+    """
+    for name in ("tx_destroy_buffer", "rx_destroy_buffer"):
+        try:
+            getattr(sdr, name)()
+        except Exception:
+            pass                      # nothing to destroy
+
+
+def _tx_lo_switch(sdr, phy_name: str):
+    """The powerdown attribute of the transmit oscillator, or None if there is none."""
+    try:
+        for ch in sdr.ctx.find_device(phy_name).channels:
+            if ch.output and ch.id == "altvoltage1" and "powerdown" in ch.attrs:
+                return ch.attrs["powerdown"]
+    except Exception:
+        pass
+    return None
+
+
+def tx_lo_on(sdr, phy_name: str) -> Optional[bool]:
+    """Is the transmit oscillator running? None if the board does not say.
+
+    With it switched off a board accepts every setting and plays the buffer, and nothing
+    goes on air. Setting ``tx_lo`` does not switch it on, and pyadi leaves that to the
+    program on purpose (github.com/analogdevicesinc/pyadi-iio/issues/796).
+    """
+    try:
+        return _tx_lo_switch(sdr, phy_name).value.strip() == "0"
+    except Exception:
+        return None
+
+
+def switch_tx_lo(sdr, phy_name: str, on: bool) -> bool:
+    """Switch the transmit oscillator; True if the board confirms the new state."""
+    try:
+        _tx_lo_switch(sdr, phy_name).value = "0" if on else "1"
+    except Exception:
+        return False
+    return tx_lo_on(sdr, phy_name) is on
+
+
+def tx_is_playing(sdr, freq_hz: float) -> Optional[bool]:
+    """Is the TX DMA actually playing the buffer?
+
+    tx() can return success while the DMA never starts — the transmitter then
+    stays silent and nothing in the logs says so, which makes every later
+    measurement wrong. Digital loopback answers it directly and, unlike
+    listening for RF leakage, works at any frequency: with loopback on, the
+    receiver gets the transmit stream itself, so samples flowing means the
+    buffer really is playing. It says nothing about the oscillator: see tx_lo_on().
+
+    Returns None when the check cannot be performed (then trust tx()).
+    """
+    try:
+        old_loop = sdr.loopback
+        old_mode = sdr.gain_control_mode_chan0
+        old_size = sdr.rx_buffer_size
+        sdr.rx_lo = int(freq_hz)
+        sdr.gain_control_mode_chan0 = "manual"
+        sdr.rx_hardwaregain_chan0 = 20.0
+        sdr.rx_buffer_size = 4096
+        sdr.loopback = 1
+        try:
+            for _ in range(3):
+                sdr.rx()                      # flush stale buffers
+            power = float(np.mean(np.abs(sdr.rx()) ** 2))
+        finally:
+            # first, and here: nobody reads this buffer again (see release_buffers)
+            sdr.rx_destroy_buffer()
+            sdr.loopback = old_loop
+            sdr.gain_control_mode_chan0 = old_mode
+            sdr.rx_buffer_size = old_size
+    except Exception:
+        return None                            # cannot tell — do not block TX
+    # a stopped DMA loops back essentially nothing; a playing one is orders
+    # of magnitude above it
+    return power > 1e4
+
+
+def silence_tx(sdr, freq_hz: float) -> bool:
+    """Destroy the TX buffer and make sure it is no longer played; True if it is not.
+
+    Destroying it is enough on some boards only. A Nano with Tezuka v0.3.141592653 went on
+    playing the last cyclic buffer, also after the program had disconnected, until another
+    buffer replaced it — so there it is replaced by one of zeros.
+    """
+    sdr.tx_destroy_buffer()
+    if tx_is_playing(sdr, freq_hz) is False:
+        return True
+    sdr.tx(np.zeros(1024, np.complex64))
+    sdr.tx_destroy_buffer()
+    return tx_is_playing(sdr, freq_hz) is False
+
+
 def rejected_error(attr: str, value, unit: str, err, avail: str = "",
                    hint: str = "") -> RuntimeError:
     """The 'device said no' error, with the value, the range and any advice."""
@@ -250,7 +366,7 @@ def apply_sample_rate(sdr, phy_name: str, rate: float,
             sdr.sample_rate = int(rate)
             return None
         except Exception as exc:
-            refused = exc
+            refused = without_frames(exc)
             if not prof.allow_fir_off:
                 raise rejected_error(
                     "sample_rate", int(rate), " Hz", exc,
@@ -302,6 +418,10 @@ class PlutoSink(BaseSink):
         self._warned_mismatch = False
         self._rf_bw_hz: Optional[float] = None
         self._rate_note: Optional[str] = None
+        self._phy_name = "ad9361-phy"
+        self._armed = False             # a buffer was sent and not yet silenced
+        self._lo_found_off = False      # so stop() leaves the board as it was
+        self._lo_stays_on = False       # checked once: the board does not switch it off
 
     def info(self) -> dict:
         d = super().info()
@@ -461,6 +581,7 @@ class PlutoSink(BaseSink):
             _set("tx_rf_bandwidth", int(rf_bw), " Hz")
             _set("tx_hardwaregain_chan0", float(self.cfg.gain_db), " dB")
             sdr.tx_cyclic_buffer = True
+            self._phy_name = phy_name
             # Changing tx_lo makes the AD9361 recalibrate, and how long that takes
             # depends on the frequency (VCO band selection). Arming the buffer in
             # the middle of it can leave the DMA not running while tx() still
@@ -480,50 +601,11 @@ class PlutoSink(BaseSink):
         reference goes, and a lingering one keeps the DMA bound to the previous
         buffer, so gc.collect() is deliberate rather than superstition.
         """
-        try:
-            self._sdr.tx_destroy_buffer()
-        except Exception:
-            pass
+        release_buffers(self._sdr)
         self._sdr = None
         gc.collect()
         time.sleep(0.3)
         self._ensure_open()
-
-    def _tx_is_playing(self) -> Optional[bool]:
-        """Is the TX DMA actually playing the buffer?
-
-        tx() can return success while the DMA never starts — the transmitter then
-        stays silent and nothing in the logs says so, which makes every later
-        measurement wrong. Digital loopback answers it directly and, unlike
-        listening for RF leakage, works at any frequency: with loopback on, the
-        receiver gets the transmit stream itself, so samples flowing means the
-        buffer really is playing.
-
-        Returns None when the check cannot be performed (then trust tx()).
-        """
-        sdr = self._sdr
-        try:
-            old_loop = sdr.loopback
-            old_mode = sdr.gain_control_mode_chan0
-            old_size = sdr.rx_buffer_size
-            sdr.rx_lo = int(self.cfg.freq_hz)
-            sdr.gain_control_mode_chan0 = "manual"
-            sdr.rx_hardwaregain_chan0 = 20.0
-            sdr.rx_buffer_size = 4096
-            sdr.loopback = 1
-            try:
-                for _ in range(3):
-                    sdr.rx()                      # flush stale buffers
-                power = float(np.mean(np.abs(sdr.rx()) ** 2))
-            finally:
-                sdr.loopback = old_loop
-                sdr.gain_control_mode_chan0 = old_mode
-                sdr.rx_buffer_size = old_size
-        except Exception:
-            return None                            # cannot tell — do not block TX
-        # a stopped DMA loops back essentially nothing; a playing one is orders
-        # of magnitude above it
-        return power > 1e4
 
     def _arm(self, iq_int16: np.ndarray, attempts: int = 3) -> None:
         """Push the cyclic buffer, clearing any stale one first, and retry.
@@ -550,15 +632,18 @@ class PlutoSink(BaseSink):
                 self._sdr.tx_destroy_buffer()
             except Exception:
                 pass                      # nothing to clear — normal on a fresh start
+            self._armed = True
             try:
                 self._sdr.tx(iq_int16)
             except Exception as exc:      # OSError/EBUSY and friends
-                last = exc
+                # without the frames, or _reopen() below cannot close the old context
+                last = without_frames(exc)
                 time.sleep(0.5 * attempt)
                 continue
             # tx() returning is not proof that anything is on air
-            playing = self._tx_is_playing()
+            playing = tx_is_playing(self._sdr, self.cfg.freq_hz)
             if playing is not False:      # True, or "cannot tell"
+                self._switch_lo_on()
                 self._running = True
                 return
             last = RuntimeError(
@@ -573,6 +658,33 @@ class PlutoSink(BaseSink):
               "another run); if nothing is, unplug the USB, wait ~10 s and plug it "
               "back in. ({err})", n=attempts, err=str(last))
         )
+
+    def _switch_lo_on(self) -> None:
+        """Without the transmit oscillator the buffer plays and nothing is on air."""
+        if tx_lo_on(self._sdr, self._phy_name) is not False:
+            return                        # running, or a board without this switch
+        self._lo_found_off = True
+        stays = switch_tx_lo(self._sdr, self._phy_name, True)
+        if stays and not self._lo_stays_on:
+            # Some Tezuka builds look once a second whether the TX DMA moves and switch the
+            # oscillator off if not. A cyclic buffer is loaded once, so to them it does not
+            # move: github.com/F5OEO/tezuka_fw/issues/397, root/watchconsoletx.sh.
+            for _ in range(20):
+                time.sleep(0.1)
+                stays = tx_lo_on(self._sdr, self._phy_name) is not False
+                if not stays:
+                    break
+        if not stays:
+            raise RuntimeError(t(
+                "The board keeps its transmit oscillator (TX LO) switched off, so nothing "
+                "goes on air. On Tezuka firmware set tx_power_save = no in config.txt on "
+                "the board's USB drive; builds older than v0.3.14159 have no such option "
+                "and need an update."))
+        if not self._lo_stays_on:
+            warnings.warn(t("The board's transmit oscillator (TX LO) was switched off; it "
+                            "is on for this transmission and goes off again on Stop."),
+                          DeviceDetail, stacklevel=2)
+        self._lo_stays_on = True
 
     def start(self, iq_int16: np.ndarray) -> None:
         self._ensure_open()
@@ -593,21 +705,30 @@ class PlutoSink(BaseSink):
             self._sdr.tx_hardwaregain_chan0 = float(gain_db)
 
     def stop(self) -> None:
-        if self._sdr is not None:
+        if self._sdr is not None and self._armed:
+            self._armed = False
+            # The oscillator first: that is silence at once, whatever the buffer does.
+            lo_off = switch_tx_lo(self._sdr, self._phy_name, False)
+            err: object = t("the buffer is still playing")
             try:
-                self._sdr.tx_destroy_buffer()
-            except Exception as exc:  # pragma: no cover - needs a device
-                # Destroying the cyclic buffer is what switches the RF off. If it
-                # fails the device keeps radiating, so this must not be silent —
-                # but stop() is called from a finally block and must not raise.
+                silent = silence_tx(self._sdr, self.cfg.freq_hz)
+            except Exception as exc:
+                silent, err = False, exc
+            if silent and lo_off and not self._lo_found_off:
+                switch_tx_lo(self._sdr, self._phy_name, True)     # as it was found
+            elif not silent and not lo_off:
+                # The device keeps radiating, so this must not be silent — but
+                # stop() is called from a finally block and must not raise.
                 self._record_error(RuntimeError(
                     t("Failed to stop the Pluto TX buffer ({err}) — "
-                      "the device may still be radiating", err=str(exc))
+                      "the device may still be radiating", err=str(err))
                 ))
         self._running = False
 
     def close(self) -> None:
         self.stop()
+        if self._sdr is not None:
+            release_buffers(self._sdr)
         self._sdr = None
         # free the iio context now rather than whenever the collector gets to it:
         # the next Start opens a new one, and an overlapping pair is what leaves

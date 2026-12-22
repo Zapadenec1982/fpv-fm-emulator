@@ -15,6 +15,33 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.11.2 — 2026-12-22
+
+### Fixed
+- **A Pluto "transmitted" and nothing was on air.** The board's transmit oscillator (TX LO)
+  can be switched off by something else (the Tezuka web panel has a switch for it, other
+  programs do it on exit), and nothing here looked: every setting read back right and the
+  buffer played. Start now switches it on, checks for 2 s that the board leaves it on, and
+  says so; if the board switches it off again (`tx_power_save` on Tezuka, always on in its
+  builds v0.3.5 to v0.3.1415), that is an error instead of silence. Stop leaves it as it
+  was found.
+- **Stop did not stop a Nano with the Tezuka firmware.** It goes on playing the last buffer
+  after that is destroyed, even after the program has disconnected. Stop now switches the
+  oscillator off first, then checks, and replaces a buffer that still plays with zeros. The
+  same in the command-to-RF measurement of `latency`.
+- **The program crashed on Stop with a Pluto** (segmentation fault inside libiio), on boards
+  that refuse the interpolating FIR filter, seen on a Nano with the Tezuka firmware. The
+  check that the transmitter is really playing left its receive buffer open, and the
+  exception kept from the refused filter left the board for the garbage collector, which
+  could close the context before that buffer. The buffer is now closed right after the check,
+  and kept exceptions no longer hold the board. Without the fix 2 of 3 runs on that board
+  crashed, with it 0 of 12 (receive only, nothing transmitted).
+- A retry after `tx()` fails with "device busy" now really closes the old context first; the
+  kept exception used to hold it open.
+- **The crash dialog on Linux showed the last warning as the reason** and always advised
+  installing libxcb. It now shows where the program stopped and its version; the libxcb
+  advice appears only when Qt reports a missing display plugin.
+
 ## 0.11.1 — 2026-12-16
 
 ### Added

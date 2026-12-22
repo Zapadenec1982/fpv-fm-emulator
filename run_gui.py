@@ -5,6 +5,7 @@ Windows — double-click run_gui.bat.
 Linux — the shortcut made by setup.sh, or:  bash run_gui.sh
 Or from a terminal:  .venv\\Scripts\\python.exe run_gui.py
 """
+import faulthandler
 import os
 import re
 import sys
@@ -144,6 +145,12 @@ def _looks_like_a_version_mismatch(details: str) -> bool:
 
 
 def main() -> None:
+    # A crash inside a C library (libiio, Qt) raises nothing: without this the process is
+    # gone without a word about where. run_gui.sh puts what it prints into its dialog. Not
+    # on Windows: no stderr there under pythonw, and exceptions that Windows itself
+    # handles would be reported as crashes.
+    if sys.platform != "win32" and sys.stderr is not None:
+        faulthandler.enable()
     try:
         from gui.app import main as gui_main
         gui_main()

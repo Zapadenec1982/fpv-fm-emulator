@@ -41,7 +41,8 @@ import numpy as np
 
 from . import firmware as firmware_mod
 from . import iio_host
-from .backends import apply_sample_rate
+from .backends import (apply_sample_rate, release_buffers, silence_tx, switch_tx_lo,
+                       tx_lo_on)
 from .i18n import t
 from .logsource import LogSource
 
@@ -179,21 +180,26 @@ def bench_command_to_rf(
     sdr.tx_lo = int(freq_hz)
     sdr.rx_lo = int(freq_hz)
     sdr.tx_hardwaregain_chan0 = float(tx_gain_db)
-    sdr.gain_control_mode_chan0 = "manual"      # no AGC: it would add settling time
-    sdr.rx_hardwaregain_chan0 = float(rx_gain_db)
-    sdr.rx_buffer_size = int(rx_buffer_size)
     sdr.loopback = 0
     sdr.tx_cyclic_buffer = True
 
     buf_dt = rx_buffer_size / fs
     out: List[Trial] = []
+    lo_was_on = tx_lo_on(sdr, phy_name)
     try:
         for i in range(1, trials + 1):
             # --- RF off and settled -----------------------------------------
             try:
-                sdr.tx_destroy_buffer()
+                silence_tx(sdr, freq_hz)
             except Exception:
                 pass
+            if i == 1 and lo_was_on is False:
+                switch_tx_lo(sdr, phy_name, True)     # only now: the board was silent
+            # the check inside silence_tx() has a receiver setup of its own
+            sdr.gain_control_mode_chan0 = "manual"    # no AGC: it adds settling time
+            sdr.rx_hardwaregain_chan0 = float(rx_gain_db)
+            sdr.rx_lo = int(freq_hz)
+            sdr.rx_buffer_size = int(rx_buffer_size)
             time.sleep(gap_s)
 
             # --- noise floor with the transmitter off ------------------------
@@ -229,10 +235,14 @@ def bench_command_to_rf(
             if on_trial:
                 on_trial(tr)
     finally:
+        lo_off = switch_tx_lo(sdr, phy_name, False)
         try:
-            sdr.tx_destroy_buffer()
+            silent = silence_tx(sdr, freq_hz)
         except Exception:
-            pass
+            silent = False
+        if silent and lo_off and lo_was_on:
+            switch_tx_lo(sdr, phy_name, True)         # as it was found
+        release_buffers(sdr)
         del sdr
     return out
 

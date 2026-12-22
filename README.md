@@ -18,7 +18,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.11.1](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.1.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.11.2](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.2.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -96,7 +96,7 @@ scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
 docs/             the emulator compared with recordings of a real VTX
-tests/            offline core tests (pytest, 476 of them)
+tests/            offline core tests (pytest, 491 of them)
 ```
 
 ---
@@ -505,6 +505,13 @@ CLI: `--firmware auto|adi|tezuka`, on every command that opens the device. Not o
 `probe`, which never sets a sample rate — the flag would parse and change nothing.
 `probe` instead **reports** the firmware it found.
 
+**No signal although everything looks right.** A board can have its transmit oscillator
+(TX LO) switched off: from the Tezuka web panel, by another program, or by the firmware
+itself when it saves power. Start switches it on, and Stop leaves it as it was. If the
+emulator says that the board keeps it off, set `tx_power_save = no` in `config.txt` on the
+board's USB drive; Tezuka builds older than v0.3.14159 have no such option and need an
+update.
+
 Auto-detection deliberately does not choose the code path. "Tezuka" is a firmware
 *builder* covering some ten different boards, so the version string does not predict
 whether a given board takes the filter; asking the board does. What is read from
@@ -592,7 +599,7 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-476 offline tests, no hardware required; ten of them need an external decoder (below) and
+491 offline tests, no hardware required; ten of them need an external decoder (below) and
 ten need ffmpeg, and they are skipped without it. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and

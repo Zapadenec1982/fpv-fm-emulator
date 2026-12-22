@@ -10,12 +10,14 @@ The warnings matter as much as the values: warnings.warn is the only route these
 messages have to the GUI log (through the showwarning hook installed in
 gui/app.py), and under pythonw there is no stderr to fall back on.
 """
+import gc
 import os
 import sys
 import types
 import warnings
 import weakref
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -332,3 +334,260 @@ def test_a_filter_wider_than_the_board_allows_is_clamped_and_said_out_loud(board
 def test_a_filter_the_board_allows_passes_silently(board):
     sink = PlutoSink(TxConfig(fs=61.44e6, freq_hz=5769e6, gain_db=-6.0, rf_bw_hz=40e6))
     assert not [n for n in _open(sink) if "transmit filter" in n]
+
+
+# ------------------------- letting go of the board -------------------------
+class CBoard:
+    """What libiio keeps in C memory: gone once its context is destroyed."""
+
+    def __init__(self):
+        self.open = True
+        self.buffers = []       # names of the buffers that exist
+        self.crashed = []       # buffers destroyed after the context: a segfault
+
+
+class LiveCtx:
+    def __init__(self, c):
+        self.c = c
+
+    def __del__(self):
+        self.c.open = False
+
+
+class LiveBuffer:
+    """Holds its context, as iio.Buffer does: enough for reference counting, not for the
+    garbage collector, which calls the finalizers of a dead group in any order."""
+
+    def __init__(self, ctx, name):
+        self.ctx, self.c, self.name = ctx, ctx.c, name
+        self.c.buffers.append(name)
+
+    def __del__(self):
+        self.c.buffers.remove(self.name)
+        if not self.c.open:
+            self.c.crashed.append(self.name)
+
+
+class LivePluto(FakePluto):
+    """A board whose context and buffers have to be destroyed in the right order."""
+    loopback, gain_control_mode_chan0, rx_buffer_size = 0, "slow_attack", 1024
+    made = []
+    refuse_tx = 0               # how many times tx() says EBUSY
+    sent = []                   # every buffer given to tx()
+    level = 0.0                 # what the DMA plays; belongs to the board, not to us
+    plays_on = False            # a destroyed buffer goes on being played (Tezuka)
+
+    def __init__(self, uri=None):
+        super().__init__(uri)
+        self.c = CBoard()
+        LivePluto.made.append((weakref.ref(self), self.c))
+        self.open_at_start = [c for _, c in LivePluto.made[:-1] if c.open]
+        self.live = LiveCtx(self.c)
+        self._rxbuf = self._txbuf = None
+
+    def rx(self):
+        self._rxbuf = self._rxbuf or LiveBuffer(self.live, "rx")
+        return np.full(self.rx_buffer_size, LivePluto.level + 0j)
+
+    def tx(self, data):
+        if LivePluto.refuse_tx:
+            LivePluto.refuse_tx -= 1
+            raise OSError(16, "Device or resource busy")
+        self._txbuf = LiveBuffer(self.live, "tx")
+        LivePluto.sent.append(data)
+        LivePluto.level = 1000.0 * float(np.abs(data).max())
+
+    def rx_destroy_buffer(self):
+        self._rxbuf = None
+
+    def tx_destroy_buffer(self):
+        self._txbuf = None
+        if not LivePluto.plays_on:
+            LivePluto.level = 0.0
+
+
+@pytest.fixture
+def live(board, monkeypatch):
+    monkeypatch.setattr(sys.modules["adi"], "Pluto", LivePluto)
+    monkeypatch.setattr(LivePluto, "made", [])
+    for name, value in (("refuse_tx", 0), ("sent", []), ("level", 0.0), ("plays_on", False)):
+        monkeypatch.setattr(LivePluto, name, value)
+    board.takes_fir = False     # the refusal is what used to keep the board referenced
+    return LivePluto
+
+
+IQ = np.ones(64, np.complex64)
+
+
+def test_stop_destroys_every_buffer_before_the_context(live):
+    """A crash seen on a Nano with the Tezuka firmware: Start, Stop, segmentation fault.
+
+    The check that the transmitter is really playing opens a receive buffer. It stayed
+    open, and on Stop the garbage collector destroyed the context first."""
+    sink = _sink()
+    _open(sink)
+    sink.start(IQ)
+    (_, c), = live.made
+    assert c.buffers == ["tx"], "the receive buffer is needed only for the check"
+    sink.close()
+    assert not c.open and c.buffers == [] and c.crashed == []
+
+
+def test_the_receive_buffer_goes_even_if_the_check_fails(live, monkeypatch):
+    sink = _sink()
+    _open(sink)
+
+    def broken(self):
+        LivePluto.rx_ok(self)
+        raise OSError(110, "Connection timed out")
+    monkeypatch.setattr(LivePluto, "rx_ok", LivePluto.rx, raising=False)
+    monkeypatch.setattr(LivePluto, "rx", broken)
+    assert backends.tx_is_playing(sink._sdr, 1200e6) is None
+    assert live.made[0][1].buffers == []
+
+
+def test_a_refused_filter_does_not_keep_the_board_referenced(live):
+    """Without the garbage collector: nothing may be left for it to put in order."""
+    sink = _sink()
+    gc.disable()
+    try:
+        _open(sink)
+        ref, c = live.made[0]
+        sink._sdr = None
+        assert ref() is None and not c.open
+    finally:
+        gc.enable()
+
+
+def test_a_retry_opens_the_board_only_after_the_old_context_is_closed(live):
+    """tx() that fails with EBUSY: the exception kept for the message must not keep the
+    context, or the fresh one opens beside it and the DMA stays with the old buffer."""
+    LivePluto.refuse_tx = 2
+    sink = _sink()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        sink.start(IQ)
+    assert sink.running and len(live.made) == 3
+    assert sink._sdr.open_at_start == []
+    assert [c.open for _, c in live.made] == [False, False, True]
+    assert not any(c.crashed for _, c in live.made)
+
+
+def test_the_reason_survives_without_its_frames():
+    try:
+        try:
+            raise OSError(22, "Invalid argument")
+        except OSError as inner:
+            raise RuntimeError("no filter") from inner
+    except RuntimeError as exc:
+        kept = backends.without_frames(exc)
+    assert str(kept) == "no filter" and kept.__cause__.errno == 22
+    assert kept.__traceback__ is None and kept.__cause__.__traceback__ is None
+
+
+# ------------------- the transmit oscillator and real silence -------------------
+class Switch:
+    """powerdown of TX LO. ``keeps_off``: the board switches it off again, as Tezuka does
+    when it sees no movement of the TX DMA."""
+
+    def __init__(self, value, keeps_off=False):
+        self._value, self.keeps_off, self.reads, self.log = value, keeps_off, 0, []
+
+    @property
+    def value(self):
+        self.reads += 1
+        if self.keeps_off and self.reads > 5:
+            self._value = "1"
+        return self._value
+
+    @value.setter
+    def value(self, value):
+        self._value = value
+        self.log.append((value, LivePluto.level > 0))      # and was a buffer playing then
+
+
+def _with_lo(board, value, **kw):
+    lo = Switch(value, **kw)
+    board.ctx.find_device(STOCK_PHY).channels.append(
+        FakeChan("altvoltage1", output=True, attrs={"powerdown": lo}))
+    return lo
+
+
+def _on_air(lo):
+    return lo.value == "0" and LivePluto.level > 0
+
+
+def _start(sink):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        sink.start(IQ)
+    return [str(w.message) for w in caught]
+
+
+def test_a_switched_off_oscillator_is_switched_on(live, board):
+    """Seen on a Nano with Tezuka: every setting right, the buffer playing, no signal."""
+    lo = _with_lo(board, "1")
+    sink = _sink()
+    said = _start(sink)
+    assert _on_air(lo) and sink.running
+    assert sum("TX LO" in s for s in said) == 1
+    sink.stop()
+    assert not _on_air(lo) and lo.value == "1", "left as it was found"
+    assert not any("TX LO" in s for s in _start(sink)), "said once, not every hop"
+    assert _on_air(lo)
+
+
+def test_the_oscillator_starts_only_when_our_buffer_plays(live, board):
+    lo = _with_lo(board, "1")
+    _start(_sink())
+    assert lo.log == [("0", True)]
+
+
+def test_a_board_that_keeps_the_oscillator_off_is_an_error(live, board):
+    lo = _with_lo(board, "1", keeps_off=True)
+    sink = _sink()
+    with pytest.raises(RuntimeError, match="tx_power_save"):
+        _start(sink)
+    assert not sink.running
+    sink.close()
+    assert LivePluto.level == 0 and lo.value == "1"
+
+
+def test_stop_is_silence_on_a_board_that_plays_on(live, board):
+    """Destroying the buffer did not stop it there: the last picture stayed on air."""
+    LivePluto.plays_on = True
+    lo = _with_lo(board, "0")
+    sink = _sink()
+    _start(sink)
+    sink.stop()
+    assert LivePluto.level == 0 and not LivePluto.sent[-1].any()
+    assert lo.log == [("1", True), ("0", False)], "off at once, on again only when silent"
+    assert sink._error is None
+
+
+def test_a_board_that_does_stop_gets_no_extra_buffer(live, board):
+    _with_lo(board, "0")
+    sink = _sink()
+    _start(sink)
+    sink.close()
+    assert len(LivePluto.sent) == 1 and LivePluto.level == 0
+
+
+def test_the_oscillator_stays_off_if_the_buffer_cannot_be_silenced(live, board):
+    LivePluto.plays_on = True
+    lo = _with_lo(board, "0")
+    sink = _sink()
+    _start(sink)
+    LivePluto.refuse_tx = 1
+    sink.stop()
+    assert LivePluto.level > 0 and lo.value == "1" and sink._error is None
+
+
+def test_a_board_that_radiates_after_stop_is_reported(live):
+    """No switch for the oscillator and no way to replace the buffer."""
+    LivePluto.plays_on = True
+    sink = _sink()
+    _start(sink)
+    LivePluto.refuse_tx = 1
+    sink.stop()
+    assert "may still be radiating" in str(sink._error)

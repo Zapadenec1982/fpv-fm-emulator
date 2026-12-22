@@ -100,6 +100,66 @@ def test_the_shortcut_starts_this_copy_and_can_be_removed(tmp_path):
     assert not any(path.exists() for path in made)
 
 
+def _crash(tmp_path, stderr, how="kill -SEGV $$"):
+    """Run run_gui.sh with a "python" that prints ``stderr`` and dies; the dialog's text."""
+    root = tmp_path / "p"
+    (root / ".venv-linux" / "bin").mkdir(parents=True)
+    (root / "fpv_emulator").mkdir()
+    (root / "fpv_emulator" / "__init__.py").write_text('__version__ = "1.2.3"\n')
+    shutil.copy(ROOT / "run_gui.sh", root)
+    (tmp_path / "stderr").write_text(stderr, encoding="utf-8")
+    fake = {root / ".venv-linux" / "bin" / "python":
+            f'[ "$1" = -c ] && exit 0\ncat "{tmp_path}/stderr" >&2\n{how}\n',
+            tmp_path / "zenity": f'printf "%s\\n" "$@" > "{tmp_path}/dialog"\n'}
+    for path, body in fake.items():
+        path.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8")
+        path.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    done = subprocess.run(["bash", str(root / "run_gui.sh")], env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert done.returncode == 1
+    assert (root / "startup_error.log").read_text(encoding="utf-8") == stderr
+    return (tmp_path / "dialog").read_text(encoding="utf-8")
+
+
+@linux_only
+def test_a_crash_shows_where_and_not_the_last_warning(tmp_path):
+    """The dialog once showed a note about the board's filter and advice about libxcb for
+    a crash that had nothing to do with either."""
+    text = _crash(tmp_path, """\
+/x/backends.py:578: DeviceDetail: This board refused the filter
+  self._ensure_open()
+Fatal Python error: Segmentation fault
+
+Thread 0x01 [QThread] (most recent call first):
+  File "/x/elsewhere.py", line 1 in wait
+
+Current thread 0x02 [QThread] (most recent call first):
+  Garbage-collecting
+  File "/x/iio.py", line 995 in __del__
+  File "/x/backends.py", line 615 in close
+
+Current thread's C stack trace (most recent call first):
+  Binary file "/usr/lib/libiio.so.0", at iio_buffer_destroy+0x1a
+""")
+    assert "v1.2.3" in text and "Segmentation fault" in text
+    assert "line 995 in __del__" in text and "line 615 in close" in text
+    for noise in ("refused the filter", "elsewhere", "Binary file", "libxcb"):
+        assert noise not in text
+
+
+@linux_only
+def test_a_missing_display_plugin_keeps_its_advice(tmp_path):
+    text = _crash(tmp_path, 'qt.qpa.plugin: Could not load the Qt platform plugin "xcb"\n',
+                  "kill -ABRT $$")
+    assert "Could not load the Qt platform plugin" in text and "libxcb-cursor0" in text
+
+
+@linux_only
+def test_a_silent_crash_is_said_to_be_silent(tmp_path):
+    assert "exit code 139" in _crash(tmp_path, "")
+
+
 def test_the_window_and_the_shortcut_share_one_name():
     """On Wayland the dock pairs a window with its icon by this name alone."""
     script = (ROOT / "scripts" / "install_shortcut.sh").read_text(encoding="utf-8")
