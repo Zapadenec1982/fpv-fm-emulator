@@ -35,7 +35,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.11.2](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.2.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.11.3](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.3.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([what is new](https://github.com/Zapadenec1982/fpv-fm-emulator/releases/latest) · [all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -113,7 +113,7 @@ scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
 docs/             the emulator compared with recordings of a real VTX
-tests/            offline core tests (pytest, 491 of them)
+tests/            offline core tests (pytest, 497 of them)
 ```
 
 ---
@@ -621,7 +621,7 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-491 offline tests, no hardware required; ten of them need an external decoder (below) and
+497 offline tests, no hardware required; ten of them need an external decoder (below) and
 ten need ffmpeg, and they are skipped without it. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and

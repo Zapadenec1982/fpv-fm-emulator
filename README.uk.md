@@ -35,7 +35,7 @@
 
 ## Завантаження (без git і терміналу)
 
-1. **[⬇ Завантажити ZIP — v0.11.2](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.2.zip)** — версія з
+1. **[⬇ Завантажити ZIP — v0.11.3](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.3.zip)** — версія з
    тегом, яку описує цей README, і саме її варто назвати, якщо щось піде не так.
    ([що нового](https://github.com/Zapadenec1982/fpv-fm-emulator/releases/latest) · [усі версії](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [рухома вершина `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    яка змінюється між релізами.)
@@ -113,7 +113,7 @@ scripts/fetch_hackrf.py  завантажує libhackrf для Windows у third_
 scripts/install_shortcut.sh  ярлик для Linux (меню програм і робочий стіл)
 CHANGELOG.md      що змінилось у кожній версії
 docs/             емулятор у порівнянні із записами справжнього VTX
-tests/            офлайн-тести ядра (pytest, 491 шт.)
+tests/            офлайн-тести ядра (pytest, 497 шт.)
 ```
 
 ---
@@ -613,7 +613,7 @@ WinUSB; зі свіжою прошивкою HackRF Windows ставить йо�
 ```bash
 python -m pytest tests/ -q
 ```
-491 офлайн-тестів, апаратура не потрібна; десятьом із них потрібен зовнішній декодер (див.
+497 офлайн-тестів, апаратура не потрібна; десятьом із них потрібен зовнішній декодер (див.
 нижче), ще десятьом — ffmpeg, без них вони пропускаються. Покривають: пошук бендів/каналів (зокрема
 неоднозначні «голі» імена), guard за межами HW, таймінг і рівні композитного відео,
 кольоровий тракт (піднесуча, розміщення burst, чергування фази V у PAL), інваріанти

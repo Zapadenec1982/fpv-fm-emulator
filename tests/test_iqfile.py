@@ -255,3 +255,19 @@ def test_the_flags_are_refused_where_they_could_not_apply(capsys):
     assert cli.main(["--lang", "en", "tx", "--backend", "null", "--freq-mhz", "5800",
                      "--cnr-db", "10", "--duration", "0.01"]) == 1
     assert "--cnr-db" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value, want", [("-50e3", -50e3), ("-5E-1", -0.5),
+                                         ("-.5", -0.5), ("-30", -30.0)])
+def test_a_negative_number_in_any_notation_is_a_value_not_an_option(value, want):
+    """argparse before 3.13 took "-50e3" for the start of another option, so
+    `--cfo-hz -50e3` failed with "expected one argument" on Python 3.11/3.12 —
+    the versions setup.sh and setup.bat prefer."""
+    args = cli.build_parser().parse_args(["gen", "--cfo-hz", value, "--out", "x.iq"])
+    assert args.cfo_hz == want
+
+
+def test_a_mistyped_option_is_still_refused():
+    """Only tokens that begin with a digit after the minus are numbers."""
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["gen", "--cfo-hz", "--seed", "1"])

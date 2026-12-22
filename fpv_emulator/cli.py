@@ -14,6 +14,7 @@ import argparse
 import dataclasses
 import math
 import os
+import re
 import signal
 import sys
 import threading
@@ -526,8 +527,24 @@ def _cmd_tx(args) -> int:
         sink.close()
 
 
+class _Parser(argparse.ArgumentParser):
+    """An ArgumentParser that takes ``-50e3`` as a number, not as an option.
+
+    Before Python 3.13 argparse recognises a negative number only as ``-30`` or
+    ``-1.5``: ``--cfo-hz -50e3`` failed with "expected one argument", because
+    ``-50e3`` read as the start of another option. Any token that begins with a
+    minus and a digit (or ``-.`` and a digit) is a number here, which is the rule
+    Python 3.13 adopted. No option of this program starts with ``-<digit>``.
+    Subcommands inherit it: add_subparsers() builds them from this class.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._negative_number_matcher = re.compile(r"^-\.?\d")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = _Parser(
         prog="fpv-emulator",
         description=t("Analog FPV video (FM) emulator on Pluto+ for testing FPV detectors"),
     )

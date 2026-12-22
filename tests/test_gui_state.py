@@ -565,3 +565,39 @@ def test_the_filter_is_as_wide_as_a_colour_picture_needs(qt_app, settings):
     narrow = w._rf_bw_for(w._build_scenario(), 40e6)
     w.ed_media.setText("flight.mp4")
     assert w._rf_bw_for(w._build_scenario(), 40e6) > narrow + 5e6
+
+
+# ------------------- the worker never touches a widget ----------------------
+class _FailingSink:
+    """A sink that refuses to transmit, the way a missing libiio does."""
+
+    def __getattr__(self, name):
+        if name in ("close", "stop"):
+            return lambda *a, **k: None
+        def _fail(*a, **k):
+            raise RuntimeError("the board is not there")
+        return _fail
+
+
+def test_a_transmit_error_is_logged_from_the_gui_thread(qt_app, settings):
+    """An error raised on the worker thread used to reach the log through a lambda,
+    which PySide6 runs in the emitting thread: appendPlainText() off the GUI thread,
+    and a segfault in libQt6Gui under a real Linux display the moment Start failed."""
+    w = _window(settings)
+    w._make_sink = lambda fs, scenario: _FailingSink()
+    seen = []
+    real_log = w._log
+
+    def spy(msg):
+        seen.append((msg, QtCore.QThread.currentThread() is qt_app.thread()))
+        real_log(msg)
+
+    w._log = spy
+    w._on_start()
+    deadline = QtCore.QDeadlineTimer(10000)
+    while w.thread is not None and not deadline.hasExpired():
+        qt_app.processEvents(QtCore.QEventLoop.AllEvents, 50)
+    assert w.thread is None, "the run did not finish"
+    errors = [ok for msg, ok in seen if "the board is not there" in msg]
+    assert errors, f"the error never reached the log: {seen}"
+    assert all(errors), "the error was written to the log from the worker thread"

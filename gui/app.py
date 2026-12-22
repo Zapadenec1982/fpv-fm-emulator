@@ -1248,7 +1248,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.event.connect(self._on_event)
-        self.worker.error.connect(lambda m: self._log(t("[ERROR] {msg}", msg=m)))
+        # A bound slot, never a lambda: PySide6 runs a lambda with no receiver in
+        # the thread that emitted the signal - here the worker - and a widget
+        # touched from there takes the process down inside libQt6Gui on Linux.
+        self.worker.error.connect(self._on_worker_error)
         self.worker.finished.connect(self._on_finished)
         self.thread.start()
         # Also save here, not only on close: a run that is killed, or that takes
@@ -1262,6 +1265,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.worker:
             self.worker.stop()
             self.status.showMessage(t("Stopping…"))
+
+    @QtCore.Slot(str)
+    def _on_worker_error(self, msg: str):
+        self._log(t("[ERROR] {msg}", msg=msg))
 
     def _on_finished(self):
         if self.thread:

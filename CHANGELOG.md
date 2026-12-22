@@ -15,6 +15,21 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.11.3 — 2026-12-22
+
+### Fixed
+- **The GUI no longer crashes on Linux when Start fails.** An error raised while
+  transmitting (a board that does not answer, a missing library) reached the event
+  log through a lambda, which PySide6 runs on the worker thread. The log widget was
+  then written from outside the GUI thread, a segfault in libQt6Gui under a real
+  Linux display. The error now arrives through a slot on the window.
+- **`gen` and `tx` take a negative number in exponent notation.** Before Python
+  3.13 argparse read `-50e3` as the start of another option, so `--cfo-hz -50e3`
+  failed with "expected one argument" on 3.11 and 3.12 — the versions setup.sh and
+  setup.bat prefer. Any value that begins with a minus and a digit is now a number.
+
+---
+
 ## 0.11.2 — 2026-12-22
 
 ### Fixed
