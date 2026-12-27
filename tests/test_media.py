@@ -264,6 +264,17 @@ def test_a_pluto_gets_what_fits_its_memory(clip):
         assert iq.dtype == np.complex64 and np.array_equal(iq.real, np.round(iq.real))
 
 
+def test_a_pluto_holds_as_much_video_as_its_buffer_is_given(clip):
+    """63 MiB: what a LibreSDR on Tezuka played from start to end on the bench."""
+    path = clip(np.linspace(0, 1, 100))
+    signal = MediaSignal(path, PAL50, 20e6, DEV)
+    iq = PlutoSink(TxConfig(fs=20e6, freq_hz=0.0, pluto_buffer_mib=63)).prepare(signal)
+    loop = PAL50.loop_samples(20e6)
+    assert iq.size == 63 * 2 ** 20 // 4 // loop * loop
+    assert signal.buffered_s == pytest.approx(iq.size / 20e6)
+    assert signal.buffered_s > 0.8
+
+
 def test_a_short_clip_fills_whole_loops(clip):
     """Three frames of PAL625 are not a loop: the fourth is the first again."""
     signal = MediaSignal(clip([0.1, 0.1, 0.5, 0.5, 0.9, 0.9]), PAL625, FS, DEV)

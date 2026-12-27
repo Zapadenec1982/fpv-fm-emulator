@@ -35,7 +35,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.11.3](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.11.3.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.12.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.12.0.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([what is new](https://github.com/Zapadenec1982/fpv-fm-emulator/releases/latest) · [all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -113,7 +113,7 @@ scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
 docs/             the emulator compared with recordings of a real VTX
-tests/            offline core tests (pytest, 497 of them)
+tests/            offline core tests (pytest, 505 of them)
 ```
 
 ---
@@ -371,7 +371,7 @@ repeats the signal:
 
 | Backend | How much of the video goes out, at 20 MSPS |
 |---|---|
-| `pluto` | the first ~0.2 s, over and over: the board repeats its own buffer, 16 MB at most |
+| `pluto` | the first ~0.2 s, over and over: the board repeats its own buffer, 16 MiB by default. More with `--pluto-buffer-mib` (GUI: «Pluto buffer»), as much as the board has room for: a LibreSDR Rev.5 on Tezuka v0.3.24 took 63 MiB (0.82 s) and refused 64; a board without room says so at Start |
 | `hackrf` | the first ~12.8 s, over and over, from 512 MB of this computer's memory |
 | `soapy` | the first ~6.4 s, the same way |
 | `file`, `gen` | as long as `--seconds` asks, the video starting again when it ends; without `--seconds`, the same short loop as for a Pluto |
@@ -621,7 +621,7 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-497 offline tests, no hardware required; ten of them need an external decoder (below) and
+505 offline tests, no hardware required; ten of them need an external decoder (below) and
 ten need ffmpeg, and they are skipped without it. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and

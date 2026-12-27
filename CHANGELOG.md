@@ -15,6 +15,20 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.12.0 — 2026-12-27
+
+### Added
+- **A Pluto can hold more of a video.** `--pluto-buffer-mib` (GUI: «Pluto buffer», saved with
+  the other settings) sets how much of the board's memory the video takes; the board repeats
+  what fits. The default stays 16 MiB, ~0.2 s at 20 MSPS. Tried on a LibreSDR Rev.5 with
+  Tezuka v0.3.24 (TX oscillator off, digital loopback, every capture found in the buffer
+  sent): 16 to 63 MiB played from start to end, 63 MiB is 0.82 s; 64 MiB and more was
+  refused with "Cannot allocate memory". Images and test patterns are not affected.
+- A board without room for the buffer now says so at once, instead of retrying three times
+  and reporting a busy device.
+
+---
+
 ## 0.11.3 — 2026-12-22
 
 ### Fixed

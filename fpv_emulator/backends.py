@@ -6,6 +6,7 @@ and the tests work without libiio-Python and without a device.
 """
 from __future__ import annotations
 
+import errno
 import gc
 import os
 import threading
@@ -39,12 +40,18 @@ class TxConfig:
     # Which ways of setting the sample rate we may try — see firmware.py.
     # Only PlutoSink reads it; for the soapy/file/null sinks it means nothing.
     firmware: str = firmware_mod.AUTO
+    # How much of a video a Pluto holds, MiB of its memory; only PlutoSink reads it.
+    pluto_buffer_mib: int = 16
 
 
 #: How long a buffer the device itself may have to hold: 16 MB of 4-byte samples, the
-#: default limit ADI documents for one DMA transfer (libiio, tips and tricks). It has not
-#: been tried on a Pluto.
+#: default limit ADI documents for one DMA transfer (libiio, tips and tricks). A Pluto
+#: may take more (TxConfig.pluto_buffer_mib): a LibreSDR Rev.5 on Tezuka v0.3.24 played
+#: 63 MiB from start to end and refused 64 MiB with ENOMEM (bench, 2026-12-27).
 LOOP_MAX_SAMPLES = 2 ** 24 // 4
+
+#: The range offered for TxConfig.pluto_buffer_mib, MiB.
+PLUTO_BUFFER_MIB_RANGE = (1, 1024)
 
 #: Memory for a video that the computer feeds to the device, bytes.
 VIDEO_MAX_BYTES = 512e6
@@ -607,6 +614,10 @@ class PlutoSink(BaseSink):
         time.sleep(0.3)
         self._ensure_open()
 
+    def prepare(self, signal: "MediaSignal"):
+        """As many frames of a video as the buffer the operator gave the board holds."""
+        return signal.loop(int(self.cfg.pluto_buffer_mib) * 2 ** 20 // 4)
+
     def _arm(self, iq_int16: np.ndarray, attempts: int = 3) -> None:
         """Push the cyclic buffer, clearing any stale one first, and retry.
 
@@ -636,6 +647,15 @@ class PlutoSink(BaseSink):
             try:
                 self._sdr.tx(iq_int16)
             except Exception as exc:      # OSError/EBUSY and friends
+                if getattr(exc, "errno", None) == errno.ENOMEM:
+                    # The board has no room for this buffer: it stays so on every retry.
+                    self._armed = False
+                    self._running = False
+                    raise RuntimeError(t(
+                        "The board has no room for a buffer of {mib} MiB (Cannot allocate "
+                        "memory). Make «Pluto buffer» smaller: 16 MiB is the default, a "
+                        "LibreSDR on Tezuka took up to 63.",
+                        mib=f"{iq_int16.size * 4 / 2 ** 20:.0f}")) from None
                 # without the frames, or _reopen() below cannot close the old context
                 last = without_frames(exc)
                 time.sleep(0.5 * attempt)

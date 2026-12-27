@@ -66,6 +66,7 @@ def test_every_captured_field_survives_a_restart(qt_app, settings):
     w.sp_freq.setValue(1200.0)
     w.sl_gain.setValue(-30)
     w.cb_fw.setCurrentIndex(w.cb_fw.findData("tezuka"))
+    w.sp_pluto_buf.setValue(63)
     w._save_state()
 
     again = _window(settings)
@@ -79,6 +80,7 @@ def test_every_captured_field_survives_a_restart(qt_app, settings):
     assert again.sp_freq.value() == pytest.approx(1200.0)
     assert again.sl_gain.value() == -30
     assert again.cb_fw.currentData() == "tezuka"
+    assert again.sp_pluto_buf.value() == 63
 
 
 def test_the_log_is_not_persisted(qt_app, settings):

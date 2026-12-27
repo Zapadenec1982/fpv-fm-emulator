@@ -459,6 +459,24 @@ def test_a_refused_filter_does_not_keep_the_board_referenced(live):
         gc.enable()
 
 
+def test_a_board_without_room_for_the_buffer_says_so_at_once(live, monkeypatch):
+    """ENOMEM, as a LibreSDR answered 64 MiB: a retry cannot make room, it only
+    repeats the wait three times before an error that says "busy"."""
+    tries = []
+
+    def no_room(self, data):
+        tries.append(data.size)
+        raise OSError(12, "Cannot allocate memory")
+    monkeypatch.setattr(LivePluto, "tx", no_room)
+    sink = _sink()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(RuntimeError, match="no room for a buffer of 64 MiB"):
+            sink.start(np.ones(2 ** 24, np.complex64))
+    assert len(tries) == 1 and not sink.running
+    sink.close()
+
+
 def test_a_retry_opens_the_board_only_after_the_old_context_is_closed(live):
     """tx() that fails with EBUSY: the exception kept for the message must not keep the
     context, or the fresh one opens beside it and the DMA stays with the old buffer."""

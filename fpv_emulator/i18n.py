@@ -399,6 +399,12 @@ CATALOG_UK: Dict[str, str] = {
     "HackRF at {freq} MHz is above its rated {rated} MHz: it tunes there unofficially and puts out little or no power. A detector that does not see this carrier says nothing about the detector.": "HackRF на {freq} МГц — вище свого номіналу {rated} МГц: туди він перестроюється неофіційно і видає мало або зовсім не видає потужності. Якщо детектор не бачить цієї несучої, це нічого не каже про детектор.",
     "HackRF cannot be tuned to {freq} MHz — it tunes {min}–{max} MHz (above {rated} MHz unofficially).": "HackRF не можна перестроїти на {freq} МГц — він перестроюється в межах {min}–{max} МГц (вище {rated} МГц — неофіційно).",
     "[info] carrier lowered to {max} MHz — the top of this backend's range.": "[info] несучу знижено до {max} МГц — це верхня межа цього бекенду.",
+    "The board has no room for a buffer of {mib} MiB (Cannot allocate memory). Make «Pluto buffer» smaller: 16 MiB is the default, a LibreSDR on Tezuka took up to 63.": "Плата не має місця для буфера {mib} МіБ (Cannot allocate memory). Зменште «Буфер Pluto»: за замовчуванням 16 МіБ, LibreSDR на Tezuka брала до 63.",
+    "must be a whole number from {lo} to {hi}, got {value}": "має бути ціле число від {lo} до {hi}, отримано {value}",
+    "memory of the Pluto that holds a video, MiB (backend=pluto). It repeats what fits: 16 MiB is 0.2 s at 20 MSPS. Default 16; a board without room for more says so at Start": "памʼять Pluto, у якій лежить відео, МіБ (backend=pluto). Плата повторює те, що влізло: 16 МіБ — це 0,2 с при 20 MSPS. За замовчуванням 16; плата, якій бракує місця, скаже це на старті",
+    "MiB": "МіБ",
+    "Memory of the Pluto that holds a video; the board repeats what fits: 16 MiB is 0.2 s at 20 MSPS. Images and test patterns need little of it. A board without room for more says so at Start — a LibreSDR on Tezuka took up to 63 MiB.": "Памʼять Pluto, у якій лежить відео; плата повторює те, що влізло: 16 МіБ — це 0,2 с при 20 MSPS. Зображенням і тестовим таблицям її треба мало. Плата, якій бракує місця, скаже це на старті — LibreSDR на Tezuka брала до 63 МіБ.",
+    "Pluto buffer:": "Буфер Pluto:",
 }
 
 

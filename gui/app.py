@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from fpv_emulator import __version__
-from fpv_emulator.backends import DeviceDetail, TxConfig, make_sink
+from fpv_emulator.backends import PLUTO_BUFFER_MIB_RANGE, DeviceDetail, TxConfig, make_sink
 from fpv_emulator.bands import load_band_table
 from fpv_emulator.config import list_scenarios, load_scenario
 from fpv_emulator.firmware import AUTO, PROFILE_KEYS, profile_label
@@ -152,7 +152,7 @@ _STATE_TYPES = {
     "freq": float, "fs": float, "dev": float, "ac_tau": float,
     "inverted": _as_bool, "preemphasis": _as_bool, "sound": str,
     "noise": _as_bool, "cnr": float, "cfo": float, "drift": float, "seconds": float,
-    "gain": int, "burst": _as_bool, "verbose": _as_bool,
+    "gain": int, "burst": _as_bool, "verbose": _as_bool, "pluto_buffer": int,
 }
 
 
@@ -335,6 +335,15 @@ class MainWindow(QtWidgets.QMainWindow):
               "force one route: Tezuka skips the attempt, Analog Devices refuses "
               "to fall back."))
         self.cb_fw.currentIndexChanged.connect(self._on_firmware_changed)
+        self.sp_pluto_buf = QtWidgets.QSpinBox()
+        self.sp_pluto_buf.setRange(*PLUTO_BUFFER_MIB_RANGE)
+        self.sp_pluto_buf.setValue(16)
+        self.sp_pluto_buf.setSuffix(" " + t("MiB"))
+        self.sp_pluto_buf.setToolTip(
+            t("Memory of the Pluto that holds a video; the board repeats what fits: 16 MiB "
+              "is 0.2 s at 20 MSPS. Images and test patterns need little of it. A board "
+              "without room for more says so at Start — a LibreSDR on Tezuka took up to "
+              "63 MiB."))
         self.cb_lang = QtWidgets.QComboBox()
         for code, label in LANGUAGES.items():
             self.cb_lang.addItem(label, code)
@@ -345,6 +354,7 @@ class MainWindow(QtWidgets.QMainWindow):
         f.addRow(t("Backend:"), self.cb_backend)
         f.addRow(t("URI Pluto:"), self.ed_uri)
         f.addRow(t("Firmware:"), self.cb_fw)
+        f.addRow(t("Pluto buffer:"), self.sp_pluto_buf)
         f.addRow(t("HackRF serial:"), self.ed_serial)
         f.addRow(t("HackRF:"), self.chk_amp)
         f.addRow(t("SDR (soapy):"), self.ed_device)
@@ -589,6 +599,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "channel": self.cb_channel.currentData() or "",
             "freq": self.sp_freq.value(),
             "firmware": self.cb_fw.currentData(),
+            "pluto_buffer": self.sp_pluto_buf.value(),
             "hw": self.cb_hw.currentText(),
             "standard": self.cb_std.currentText(),
             "pattern": self.cb_pattern.currentText(),
@@ -665,6 +676,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cb_fw.setCurrentIndex(i_fw)
             self.cb_fw.blockSignals(False)
         self.ed_uri.setText(state.get("uri", ""))
+        if state.get("pluto_buffer") is not None:
+            self.sp_pluto_buf.setValue(int(state["pluto_buffer"]))
         self.ed_device.setText(state.get("device", ""))
         self.ed_serial.setText(state.get("serial", ""))
         self.chk_amp.setChecked(bool(state.get("amp", False)))
@@ -1064,7 +1077,8 @@ class MainWindow(QtWidgets.QMainWindow):
                        device=self.ed_device.text(),
                        serial=self.ed_serial.text().strip(),
                        amp=self.chk_amp.isChecked(),
-                       firmware=str(self.cb_fw.currentData() or AUTO))
+                       firmware=str(self.cb_fw.currentData() or AUTO),
+                       pluto_buffer_mib=self.sp_pluto_buf.value())
         file_opt = FileOptions.from_dict((scenario or {}).get("file"))
         if kind == "file" and scenario is not None:
             self._check_file_offset(scenario, file_opt, fs)
@@ -1102,6 +1116,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.ed_uri.setEnabled(pluto and idle)
         self.cb_fw.setEnabled(pluto and idle)
+        self.sp_pluto_buf.setEnabled(pluto and idle)
         self.ed_serial.setEnabled(hackrf and idle)
         self.chk_amp.setEnabled(hackrf and idle)
         self.ed_device.setEnabled(soapy and idle)

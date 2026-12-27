@@ -20,7 +20,7 @@ import sys
 import threading
 
 from . import __version__
-from .backends import TxConfig, file_source, make_sink
+from .backends import PLUTO_BUFFER_MIB_RANGE, TxConfig, file_source, make_sink
 from .bands import load_band_table
 from .config import (
     GAIN_MAX_DB,
@@ -196,6 +196,19 @@ def _non_negative(text: str) -> float:
     value = float(text)         # a ValueError here is already reported by argparse
     if not (math.isfinite(value) and value >= 0):
         raise argparse.ArgumentTypeError(t("must be 0 or greater, got {value}", value=text))
+    return value
+
+
+def _buffer_mib(text: str) -> int:
+    """argparse type: a whole number of MiB in PLUTO_BUFFER_MIB_RANGE."""
+    lo, hi = PLUTO_BUFFER_MIB_RANGE
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if not lo <= value <= hi:
+        raise argparse.ArgumentTypeError(
+            t("must be a whole number from {lo} to {hi}, got {value}", lo=lo, hi=hi, value=text))
     return value
 
 
@@ -506,7 +519,7 @@ def _cmd_tx(args) -> int:
     cfg = TxConfig(fs=fs, freq_hz=0.0, gain_db=sp.gain_db, uri=args.uri,
                    rf_bw_hz=rf_bw, device=args.device,
                    serial=args.serial, amp=args.amp,
-                   firmware=args.firmware)
+                   firmware=args.firmware, pluto_buffer_mib=args.pluto_buffer_mib)
     sink = make_sink(args.backend, cfg, file_path=args.out, file_options=file_opt)
 
     runner = ScenarioRunner(sink, bt, on_event=lambda e: print(_fmt_event(e)))
@@ -721,6 +734,10 @@ def build_parser() -> argparse.ArgumentParser:
     pt.add_argument("--backend", default="null",
                     choices=["pluto", "hackrf", "soapy", "file", "null"])
     pt.add_argument("--uri", default="ip:192.168.2.1", help=t("Pluto URI (backend=pluto)"))
+    pt.add_argument("--pluto-buffer-mib", type=_buffer_mib, default=16, metavar="MIB",
+                    help=t("memory of the Pluto that holds a video, MiB (backend=pluto). It "
+                           "repeats what fits: 16 MiB is 0.2 s at 20 MSPS. Default 16; a "
+                           "board without room for more says so at Start"))
     pt.add_argument("--device", default="driver=hackrf",
                     help=t("SoapySDR device args (backend=soapy): driver=hackrf|lime|uhd|bladerf"))
     pt.add_argument("--serial", default="",
