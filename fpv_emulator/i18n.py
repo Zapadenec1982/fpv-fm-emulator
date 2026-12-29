@@ -405,6 +405,71 @@ CATALOG_UK: Dict[str, str] = {
     "MiB": "МіБ",
     "Memory of the Pluto that holds a video; the board repeats what fits: 16 MiB is 0.2 s at 20 MSPS. Images and test patterns need little of it. A board without room for more says so at Start — a LibreSDR on Tezuka took up to 63 MiB.": "Памʼять Pluto, у якій лежить відео; плата повторює те, що влізло: 16 МіБ — це 0,2 с при 20 MSPS. Зображенням і тестовим таблицям її треба мало. Плата, якій бракує місця, скаже це на старті — LibreSDR на Tezuka брала до 63 МіБ.",
     "Pluto buffer:": "Буфер Pluto:",
+    # digital link (digital.py)
+    "Static DJI-like link 5780 MHz": "Статичний лінк як у DJI, 5780 МГц",
+    "Analog FM video": "Аналогове FM-відео",
+    "DJI-like OFDM, 15 kHz (O3)": "OFDM як у DJI, 15 кГц (O3)",
+    "DJI-like OFDM, 30 kHz (O4)": "OFDM як у DJI, 30 кГц (O4)",
+    "Unknown link '{link}'. Available: {list}": "Невідомий лінк '{link}'. Доступні: {list}",
+    "{link} comes {widths} MHz wide, not {width}":
+        "{link} буває шириною {widths} МГц, а не {width}",
+    "{link} {width} MHz does not fit in {fs} MSPS: it needs at least {need} MSPS. Raise the "
+    "sample rate or take a narrower width.":
+        "{link} {width} МГц не вміщається в {fs} MSPS: потрібно щонайменше {need} MSPS. "
+        "Підніміть частоту дискретизації або візьміть меншу ширину.",
+    "{link} needs a sample rate that holds its {ms} ms frame in whole samples; {fs} MSPS "
+    "does not.":
+        "{link} потребує частоти дискретизації, за якої його кадр {ms} мс має ціле число "
+        "відліків; {fs} MSPS такою не є.",
+    "Link: {label}, {width} MHz, {sc} subcarriers {sp} kHz apart, on the air {duty} % of "
+    "the time":
+        "Лінк: {label}, {width} МГц, {sc} піднесних через {sp} кГц, в ефірі {duty} % часу",
+    "A digital link carries no picture: leave out the image or video file":
+        "Цифровий лінк не несе картинки: приберіть файл зображення чи відео",
+    "multi_drone sends FM video only, not a digital link":
+        "multi_drone передає лише FM-відео, не цифровий лінк",
+    "[LINK ] {label}, {width} MHz: {s} s in the buffer, repeated":
+        "[ЛІНК] {label}, {width} МГц: {s} с у буфері, повторюється",
+    "Wrote {n} samples ({s} s) -> {out}": "Записано {n} відліків ({s} с) -> {out}",
+    "[WARN] with the carrier offset the link reaches {mhz} MHz from the centre, beyond "
+    "fs/2: its edge folds over.":
+        "[УВАГА] зі зсувом несучої лінк сягає {mhz} МГц від центру, далі за fs/2: його край "
+        "загортається.",
+    "[WARN] the link is {width} MHz wide, the TX filter of the AD9361 stops at {limit} MHz: "
+    "its edges go out weaker.":
+        "[УВАГА] лінк шириною {width} МГц, а TX-фільтр AD9361 закінчується на {limit} МГц: "
+        "краї вийдуть слабшими.",
+    "The link is {width} MHz wide, the TX filter of the AD9361 stops at {limit} MHz: its "
+    "edges go out weaker.":
+        "Лінк шириною {width} МГц, а TX-фільтр AD9361 закінчується на {limit} МГц: краї "
+        "вийдуть слабшими.",
+    "what is sent: fm = analog FM video (default); dji15, dji30 = OFDM with random data "
+    "that looks like a DJI link (O3: 15 kHz, O4: 30 kHz) to a scanner, no picture in it":
+        "що передавати: fm = аналогове FM-відео (типово); dji15, dji30 = OFDM із "
+        "випадковими даними, який для сканера схожий на лінк DJI (O3: 15 кГц, O4: 30 кГц), "
+        "без картинки",
+    "width of the digital link: dji15 9.5, 18 or 36; dji30 10.9, 18, 36.4 or 46 (default: "
+    "the narrowest). It has to fit in 0.9 of the sample rate":
+        "ширина цифрового лінку: dji15 9.5, 18 або 36; dji30 10.9, 18, 36.4 або 46 "
+        "(типово найменша). Має вміщатися в 0,9 частоти дискретизації",
+    "Link:": "Лінк:",
+    "Link width:": "Ширина лінку:",
+    "Analog FM video, or OFDM with random data that has the physical marks of a DJI link: "
+    "subcarrier spacing, symbol period, width, the share of time on the air and the symbol "
+    "that repeats. No picture in it, and no real controller or receiver would take it. "
+    "What was measured and what is assumed: README.":
+        "Аналогове FM-відео або OFDM із випадковими даними, що має фізичні ознаки лінку "
+        "DJI: крок піднесних, період символу, ширину, частку часу в ефірі й символ, що "
+        "повторюється. Картинки в ньому немає, і справжній пульт чи приймач його не "
+        "прийме. Що виміряно, а що припущено: README.",
+    "Width of the digital link. It has to fit in 0.9 of the sample rate.":
+        "Ширина цифрового лінку. Має вміщатися в 0,9 частоти дискретизації.",
+    "Link:        {label}, {width} MHz, on the air {duty} % of the time":
+        "Лінк:        {label}, {width} МГц, в ефірі {duty} % часу",
+    "Symbol:      {us} µs, {sp} kHz apart; one repeats every {ms} ms":
+        "Символ:      {us} мкс, крок {sp} кГц; один повторюється кожні {ms} мс",
+    "⚠ Wider than the TX filter of the AD9361 ({limit} MHz): the edges go out weaker.":
+        "⚠ Ширше за TX-фільтр AD9361 ({limit} МГц): краї вийдуть слабшими.",
 }
 
 

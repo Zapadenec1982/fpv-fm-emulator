@@ -20,15 +20,17 @@ from fpv_emulator.backends import PLUTO_BUFFER_MIB_RANGE, DeviceDetail, TxConfig
 from fpv_emulator.bands import load_band_table
 from fpv_emulator.config import list_scenarios, load_scenario
 from fpv_emulator.firmware import AUTO, PROFILE_KEYS, profile_label
+from fpv_emulator.digital import FM, LINK_NAMES, LINKS, check_link, link_label
 from fpv_emulator.fm import occupied_bandwidth_hz
 from fpv_emulator.signal_gen import (
+    MAX_TX_RF_BANDWIDTH_HZ,
     check_offset_aliasing,
     required_rf_bandwidth_hz,
     video_bandwidth_hz,
 )
 from fpv_emulator.i18n import LANGUAGES, detect_language, get_language, set_language, t
 from fpv_emulator.iqfile import FileOptions
-from fpv_emulator.scenarios import ScenarioRunner
+from fpv_emulator.scenarios import ScenarioRunner, SignalParams
 from fpv_emulator.video import (
     STANDARDS,
     get_standard,
@@ -153,6 +155,7 @@ _STATE_TYPES = {
     "inverted": _as_bool, "preemphasis": _as_bool, "sound": str,
     "noise": _as_bool, "cnr": float, "cfo": float, "drift": float, "seconds": float,
     "gain": int, "burst": _as_bool, "verbose": _as_bool, "pluto_buffer": int,
+    "link": str, "link_width": float,
 }
 
 
@@ -403,6 +406,19 @@ class MainWindow(QtWidgets.QMainWindow):
         # signal
         self.gb_sig = gb_sig = QtWidgets.QGroupBox(t("Signal"))
         f = QtWidgets.QFormLayout(gb_sig)
+        self.cb_link = QtWidgets.QComboBox()
+        for name in LINK_NAMES:
+            self.cb_link.addItem(link_label(name), name)
+        self.cb_link.setToolTip(
+            t("Analog FM video, or OFDM with random data that has the physical marks of a "
+              "DJI link: subcarrier spacing, symbol period, width, the share of time on the "
+              "air and the symbol that repeats. No picture in it, and no real controller "
+              "or receiver would take it. What was measured and what is assumed: README."))
+        self.cb_link_width = QtWidgets.QComboBox()
+        self.cb_link_width.setToolTip(
+            t("Width of the digital link. It has to fit in 0.9 of the sample rate."))
+        self.cb_link_width.currentIndexChanged.connect(self._update_readouts)
+        self.cb_link.currentIndexChanged.connect(self._on_link_changed)
         self.cb_std = QtWidgets.QComboBox()
         self.cb_std.addItems(list(STANDARDS.keys()))
         self.cb_std.setToolTip(
@@ -428,6 +444,7 @@ class MainWindow(QtWidgets.QMainWindow):
         media_row.addWidget(self.ed_media)
         media_row.addWidget(self.btn_media)
         self._media_shown = ""
+        self._noise_shown = False
         self.sp_fs = QtWidgets.QDoubleSpinBox()
         self.sp_fs.setRange(1.0, 61.44)
         self.sp_fs.setDecimals(2)
@@ -470,6 +487,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.chk_preemphasis.toggled.connect(self._update_readouts)
         self.chk_burst = QtWidgets.QCheckBox(t("Color burst"))
         self.cb_std.currentIndexChanged.connect(self._update_readouts)
+        f.addRow(t("Link:"), self.cb_link)
+        f.addRow(t("Link width:"), self.cb_link_width)
         f.addRow(t("Standard:"), self.cb_std)
         f.addRow(t("Pattern:"), self.cb_pattern)
         f.addRow(t("Image/video:"), media_row)
@@ -601,6 +620,8 @@ class MainWindow(QtWidgets.QMainWindow):
             "firmware": self.cb_fw.currentData(),
             "pluto_buffer": self.sp_pluto_buf.value(),
             "hw": self.cb_hw.currentText(),
+            "link": self.cb_link.currentData(),
+            "link_width": self.cb_link_width.currentData() or 0.0,
             "standard": self.cb_std.currentText(),
             "pattern": self.cb_pattern.currentText(),
             "media": self.ed_media.text().strip(),
@@ -670,6 +691,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 widget.setCurrentText(value)
                 widget.blockSignals(False)
         # findData, not setCurrentText: the labels are translated, the keys are not
+        i_link = self.cb_link.findData(state.get("link") or FM)
+        if i_link >= 0:
+            self.cb_link.blockSignals(True)
+            self.cb_link.setCurrentIndex(i_link)
+            self.cb_link.blockSignals(False)
+        self._fill_link_widths(state.get("link_width"))
         i_fw = self.cb_fw.findData(state.get("firmware"))
         if i_fw >= 0:
             self.cb_fw.blockSignals(True)
@@ -731,6 +758,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.preview.show_pattern(self.cb_pattern.currentText())
         self.ed_media.setText(state.get("media") or "")
         self._on_media_changed()
+        self._on_link_changed()
 
     def _on_firmware_changed(self, index: int):
         key = self.cb_fw.itemData(index) or AUTO
@@ -795,6 +823,36 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_burst()
         self._update_readouts()
 
+    def _link(self) -> str:
+        return self.cb_link.currentData() or FM
+
+    def _fill_link_widths(self, keep=None) -> None:
+        """The widths of the chosen link; ``keep`` stays selected if it is one of them."""
+        link = self._link()
+        keep = self.cb_link_width.currentData() if keep is None else keep
+        self.cb_link_width.blockSignals(True)
+        self.cb_link_width.clear()
+        for mhz in (LINKS[link].widths_mhz if link != FM else ()):
+            self.cb_link_width.addItem(f"{mhz:g} " + t("MHz"), mhz)
+        i = self.cb_link_width.findData(keep) if keep else -1
+        self.cb_link_width.setCurrentIndex(max(0, i))
+        self.cb_link_width.blockSignals(False)
+
+    def _on_link_changed(self, _index: int = 0):
+        """FM video or a digital link: the video settings mean nothing to the second."""
+        self._fill_link_widths()
+        if self._link() == FM:
+            if self._noise_shown:
+                self._noise_shown = False
+                self._media_shown = None        # let the picture come back
+                self._on_media_changed()
+        else:
+            # random data has no picture: noise says so better than the last pattern
+            self._noise_shown = True
+            self.preview.show_picture(np.random.default_rng(0).random((240, 320)))
+        self._set_running(self.thread is not None)
+        self._update_readouts()
+
     def _on_pattern_changed(self, pattern: str):
         self.preview.show_pattern(pattern)
         # never touch fs while transmitting: sp_fs is disabled, but setValue() would
@@ -817,7 +875,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """«Color burst» is meaningless for color patterns — they always carry it."""
         media = bool(self.ed_media.text().strip())      # shown in colour, pattern or not
         color = media or is_color_pattern(self.cb_pattern.currentText())
-        manual = self.thread is None and self.cb_mode.currentData() is None
+        manual = (self.thread is None and self.cb_mode.currentData() is None
+                  and self._link() == FM)
         self.chk_burst.setEnabled(manual and not color)
         if media:
             self.cb_pattern.setEnabled(False)
@@ -828,14 +887,17 @@ class MainWindow(QtWidgets.QMainWindow):
               "this switch only affects black-and-white patterns.") if color else "")
 
     def _current_signal(self) -> dict:
+        digital = self._link() != FM
         return {
+            "link": self._link(),
+            "link_width_mhz": self.cb_link_width.currentData() if digital else None,
             "standard": self.cb_std.currentText(),
             "pattern": self.cb_pattern.currentText(),
             "sample_rate": self.sp_fs.value() * 1e6,
             "deviation_pp_hz": self.sp_dev.value() * 1e6,
             "gain_db": float(self.sl_gain.value()),
             "color_burst": self.chk_burst.isChecked(),
-            "media": self.ed_media.text().strip() or None,
+            "media": None if digital else (self.ed_media.text().strip() or None),
             **self._current_vtx().to_dict(),
         }
 
@@ -951,6 +1013,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _update_readouts(self):
         scen = self._selected_scenario()
+        sig = self._current_signal() if scen is None else (scen.get("signal") or {})
+        if str(sig.get("link") or FM).lower() != FM:
+            self._link_readout(scen, sig)
+            return
         head: list[str] = []
         offsets: list[float] = []
         chan = None
@@ -1032,6 +1098,42 @@ class MainWindow(QtWidgets.QMainWindow):
             lines.append(f"⚠ {warn}")
         self.lbl_read.setText("\n".join(lines))
 
+    def _link_readout(self, scen: dict | None, sig: dict) -> None:
+        """The readout for a digital link: no frame, no deviation, no line rate."""
+        lines = []
+        if scen is not None:
+            lines.append(t("Scenario «{name}» — values below come from the scenario file.",
+                           name=t(str(scen.get("name", "")))))
+            ref = self._scenario_first_channel(str(scen.get("type", "static")).lower(),
+                                               scen.get(str(scen.get("type", "static"))) or {})
+        else:
+            ref = None
+        freq = ref[1] if ref else self.sp_freq.value() * 1e6
+        lines.append(t("Carrier:     {mhz} MHz", mhz=f"{freq / 1e6:.1f}"))
+        try:
+            sp = SignalParams.from_dict(sig)
+            prof, width = check_link(sp.link, sp.link_width_mhz, sp.sample_rate)
+            lines.append(t("Link:        {label}, {width} MHz, on the air {duty} % of the time",
+                           label=link_label(sp.link), width=f"{width / 1e6:g}",
+                           duty=f"{prof.duty * 100:.0f}"))
+            lines.append(t("Symbol:      {us} µs, {sp} kHz apart; one repeats every {ms} ms",
+                           us=f"{prof.symbol_s * 1e6:.2f}", sp=f"{prof.spacing_hz / 1e3:g}",
+                           ms=f"{prof.repeat_s * 1e3:g}"))
+            if width > MAX_TX_RF_BANDWIDTH_HZ and self.cb_backend.currentText() == "pluto":
+                lines.append(t("⚠ Wider than the TX filter of the AD9361 ({limit} MHz): the "
+                               "edges go out weaker.",
+                               limit=f"{MAX_TX_RF_BANDWIDTH_HZ / 1e6:.0f}"))
+        except ValueError as exc:
+            lines.append(f"⚠ {exc}")
+            sp = None
+        file_opt = self._file_options(scen)
+        if sp is not None:
+            lines += file_opt.describe(sp.sample_rate, self.ed_file.text())
+        ok, warn = self.bands.check_reachable(freq, self.cb_hw.currentText())
+        if not ok:
+            lines.append(f"⚠ {warn}")
+        self.lbl_read.setText("\n".join(lines))
+
     def _build_scenario(self) -> dict:
         mode = self.cb_mode.currentData()
         if mode is None:
@@ -1059,6 +1161,15 @@ class MainWindow(QtWidgets.QMainWindow):
         them out does not help".
         """
         sig = (scenario or {}).get("signal") or {}
+        sp = SignalParams.from_dict(sig)
+        if sp.digital:
+            width = sp.check_link()     # one that does not fit fs stops Start here
+            if width > MAX_TX_RF_BANDWIDTH_HZ and self.cb_backend.currentText() == "pluto":
+                warnings.warn(t("The link is {width} MHz wide, the TX filter of the AD9361 "
+                                "stops at {limit} MHz: its edges go out weaker.",
+                                width=f"{width / 1e6:g}",
+                                limit=f"{MAX_TX_RF_BANDWIDTH_HZ / 1e6:.0f}"))
+            return min(width, MAX_TX_RF_BANDWIDTH_HZ)
         dev = float(sig.get("deviation_pp_hz", self.sp_dev.value() * 1e6))
         std = get_standard(str(sig.get("standard", self.cb_std.currentText())))
         drones = ((scenario or {}).get("multi_drone") or {}).get("drones") or []
@@ -1080,7 +1191,8 @@ class MainWindow(QtWidgets.QMainWindow):
                        firmware=str(self.cb_fw.currentData() or AUTO),
                        pluto_buffer_mib=self.sp_pluto_buf.value())
         file_opt = FileOptions.from_dict((scenario or {}).get("file"))
-        if kind == "file" and scenario is not None:
+        digital = str(((scenario or {}).get("signal") or {}).get("link") or FM) != FM
+        if kind == "file" and scenario is not None and not digital:
             self._check_file_offset(scenario, file_opt, fs)
         return make_sink(kind, cfg, file_path=self.ed_file.text(), file_options=file_opt)
 
@@ -1326,10 +1438,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_backend_controls()
         # in scenario mode the YAML file owns the whole Signal group
         manual_signal = (not running) and (not scenario_mode)
-        for w in (self.cb_std, self.cb_pattern, self.sp_fs, self.sp_dev, self.sp_ac,
+        for w in (self.cb_link, self.sp_fs):
+            w.setEnabled(manual_signal)
+        fm = self._link() == FM
+        self.cb_link_width.setEnabled(manual_signal and not fm)
+        # what only the FM video reads
+        for w in (self.cb_std, self.cb_pattern, self.sp_dev, self.sp_ac,
                   self.cb_sound, self.chk_inverted, self.chk_preemphasis,
                   self.ed_media, self.btn_media):
-            w.setEnabled(manual_signal)
+            w.setEnabled(manual_signal and fm)
         self.gb_file.setEnabled(manual_signal)      # the scenario's file: block rules
         self.gb_sig.setToolTip(
             t("The scenario file sets the standard, pattern, sample rate and "

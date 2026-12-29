@@ -14,6 +14,9 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 - **Signal:** progressive PAL50 / NTSC60 for detectors, interlaced PAL625 / NTSC525 with exact
   broadcast timing for decoders; 12 test patterns, or [your own image or video](#image-or-video-instead-of-the-pattern).
+- **Digital link:** OFDM with random data that has the marks of a DJI O3 or O4 link to a
+  scanner (spacing, symbol, width, share of time on the air, the symbol that repeats), no
+  picture in it: [a digital link like DJI's](#a-digital-link-like-djis).
 - **Like a real transmitter,** each as an option: [AC coupling, sound subcarrier, inverted
   video, CCIR 405 pre-emphasis](#transmitter-effects). How close it comes is measured against
   recordings of a real VTX: [docs/vtx-calibration.md](docs/vtx-calibration.md).
@@ -35,7 +38,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.12.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.12.0.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.13.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.13.0.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([what is new](https://github.com/Zapadenec1982/fpv-fm-emulator/releases/latest) · [all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -113,7 +116,7 @@ scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
 docs/             the emulator compared with recordings of a real VTX
-tests/            offline core tests (pytest, 505 of them)
+tests/            offline core tests (pytest, 529 of them)
 ```
 
 ---
@@ -387,6 +390,53 @@ longer than the video itself on an ordinary computer: 12.8 s of PAL50 took 13 s 
 
 ---
 
+## A digital link like DJI's
+
+Besides the FM video, the emulator sends **OFDM with random data that has the physical marks
+of a DJI digital video link**, to test a scanner without a drone. There is no picture in it,
+no DroneID or Remote ID, and no real controller or goggles would take it. Off by default.
+
+| YAML (`signal:`) | CLI (`gen`, `tx`) | GUI |
+|---|---|---|
+| `link: dji15` or `dji30` (`fm` is the default) | `--link dji15` | **Link** |
+| `link_width_mhz: 18` (default: the narrowest) | `--link-width-mhz 18` | **Link width** |
+
+```bash
+python -m fpv_emulator.cli gen --link dji15 --sample-rate 27e6 --seconds 0.2 --out at_5780_test.sigmf-data
+python -m fpv_emulator.cli tx --backend pluto --freq-mhz 5780 --link dji30 --sample-rate 27e6
+```
+
+A scenario: [config/scenarios/static_dji15.yaml](config/scenarios/static_dji15.yaml).
+The numbers below were measured by the scanner this mode is made for, on public
+RFUAV recordings and one live drone heard at
+5738–5814 MHz. What nobody measured is **assumed** and marked so:
+
+| | `dji15` (O3, FPV Combo) | `dji30` (O4, Avata 2) |
+|---|---|---|
+| Subcarrier spacing | 15 kHz | 30 kHz |
+| Symbol | 71.43 µs, 7 in 0.5 ms; prefix ≈ 4.76 µs | 35.71 µs, 7 in 0.25 ms; prefix ≈ 2.38 µs |
+| Width, MHz | 9.5 / 18 / 36 | 10.9 / 18 / 36.4 / 46 |
+| On the air | measured 73–79 %; here 75 %: three 0.5 ms slots in every 2 ms, the fourth silent (**assumed**) | measured ≈ 20 % in bursts; here a 0.5 ms burst every 2.5 ms (**assumed**) |
+| Repeated symbol | one of the seven, every 0.5 ms, the whole width (the rest new each time); here the first of each slot (**which one: assumed**) | every 2.5, 5 and 7.5 ms; here the first of each burst (**assumed**) |
+| Subcarriers | QPSK (**assumed**) | QPSK (**assumed**) |
+| Channels | not modelled: any carrier you set | the same |
+
+- **The width has to fit in 0.9 of the sample rate.** At 20 MSPS (a HackRF's maximum) and
+  27 MSPS that is 9.5, 10.9 and 18 MHz. 36 and 36.4 MHz need 40.4 MSPS or more, 46 MHz
+  51.1 MSPS: a Pluto only, and the AD9361 TX filter ends at 40 MHz, so the edges of 46 MHz go
+  out weaker (it warns). A width that does not fit is refused with a message.
+- Any sample rate works whose frame (2 ms for `dji15`, 2.5 ms for `dji30`) is a whole number of
+  samples. Off the 15/30 kHz grid the link is made on its own grid and resampled.
+- A burst is a quarter of the FM carrier in amplitude (−12 dB), so the peaks of OFDM fit
+  16 bits; averaged over time the link is weaker still, by its share of time on the air.
+- A Pluto repeats whole frames, at least 20 ms of them: the data comes back only where the
+  buffer starts again. A file with `--seconds` gets new data in every frame.
+- `multi_drone` sends FM video only.
+- Checked: the scanner named the 27 MSPS files of `dji15` (9.5 and 18 MHz) DJI15 and of `dji30`
+  (10.9 and 18 MHz) DJI30, in 18 windows of 18. **Not checked on the air.**
+
+---
+
 ## Files for weak-signal tests
 
 A file has no radio channel to make it noisy and no receiver to mistune it, so both are
@@ -621,7 +671,7 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-505 offline tests, no hardware required; ten of them need an external decoder (below) and
+529 offline tests, no hardware required; ten of them need an external decoder (below) and
 ten need ffmpeg, and they are skipped without it. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and

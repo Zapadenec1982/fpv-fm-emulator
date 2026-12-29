@@ -603,3 +603,26 @@ def test_a_transmit_error_is_logged_from_the_gui_thread(qt_app, settings):
     errors = [ok for msg, ok in seen if "the board is not there" in msg]
     assert errors, f"the error never reached the log: {seen}"
     assert all(errors), "the error was written to the log from the worker thread"
+
+
+def test_a_digital_link_is_chosen_and_restored(qt_app, settings):
+    w = _window(settings)
+    assert w.cb_link.currentData() == "fm", "the shipped default moved"
+    assert not w.cb_link_width.isEnabled()
+    w.cb_link.setCurrentIndex(w.cb_link.findData("dji30"))
+    w.cb_link_width.setCurrentIndex(w.cb_link_width.findData(18.0))
+    # what only the FM video reads is locked
+    assert not w.cb_pattern.isEnabled() and not w.sp_dev.isEnabled()
+    assert not w.ed_media.isEnabled() and not w.chk_burst.isEnabled()
+    sig = w._build_scenario()["signal"]
+    assert sig["link"] == "dji30" and sig["link_width_mhz"] == 18.0 and sig["media"] is None
+    w._save_state()
+
+    again = _window(settings)
+    assert again.cb_link.currentData() == "dji30"
+    assert again.cb_link_width.currentData() == 18.0
+    assert not again.cb_pattern.isEnabled()
+    again.cb_link.setCurrentIndex(again.cb_link.findData("fm"))
+    assert again.cb_pattern.isEnabled() and again.cb_link_width.count() == 0
+    assert "link_width_mhz" not in again._build_scenario()["signal"] or \
+        again._build_scenario()["signal"]["link_width_mhz"] is None

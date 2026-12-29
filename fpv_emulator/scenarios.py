@@ -23,6 +23,7 @@ from .bands import BandTable
 from .config import clamp_gain
 from .fm import to_int16_iq
 from .i18n import t
+from .digital import FM, LINK_NAMES, DigitalSignal, check_link
 from .media import MediaSignal
 from .signal_gen import (
     DroneSpec,
@@ -47,11 +48,26 @@ class SignalParams:
     color_burst: bool = False
     vtx: VtxEffects = VtxEffects()  # transmitter effects, none by default
     media: Optional[str] = None     # image or video file shown instead of the pattern
+    link: str = FM                  # "fm", or a digital link of digital.LINKS
+    link_width_mhz: Optional[float] = None   # of the digital link; None = its narrowest
 
     @classmethod
     def from_dict(cls, d: dict) -> "SignalParams":
         d = dict(d or {})
         gain = d.get("gain_db")
+        link = str(d.get("link") or FM).lower()
+        width = d.get("link_width_mhz")
+        if link not in LINK_NAMES:
+            raise ValueError(t("Unknown link '{link}'. Available: {list}",
+                               link=link, list=", ".join(LINK_NAMES)))
+        if link != FM and d.get("media"):
+            raise ValueError(t("A digital link carries no picture: leave out the image or "
+                               "video file"))
+        try:
+            width = None if width is None else float(width)
+        except (TypeError, ValueError):
+            raise ValueError(t("Field '{field}' must be a number, got '{value}'",
+                               field="link_width_mhz", value=width)) from None
         return cls(
             standard=str(d.get("standard", "PAL50")),
             pattern=str(d.get("pattern", "color_bars")),
@@ -62,7 +78,17 @@ class SignalParams:
             color_burst=bool(d.get("color_burst", False)),
             vtx=VtxEffects.from_dict(d),
             media=d.get("media") or None,
+            link=link,
+            link_width_mhz=width,
         )
+
+    @property
+    def digital(self) -> bool:
+        return self.link != FM
+
+    def check_link(self) -> float:
+        """Width of the digital link in Hz; a ValueError if it does not fit fs."""
+        return check_link(self.link, self.link_width_mhz, self.sample_rate)[1]
 
 
 class ScenarioRunner:
@@ -131,6 +157,14 @@ class ScenarioRunner:
     def _build_buffer(self, sp: SignalParams, stop: threading.Event) -> Tuple[Any, float]:
         """(what the sink's start() takes, occupied bandwidth in Hz). The buffer is None
         if Stop came while a video was being rendered."""
+        if sp.digital:
+            signal = DigitalSignal(sp.link, sp.link_width_mhz, sp.sample_rate)
+            buf = self.sink.prepare(signal)
+            if stop.is_set():
+                return None, signal.occupied_bw_hz
+            self._emit("link", link=sp.link, width_mhz=signal.width_hz / 1e6,
+                       seconds=signal.buffered_s)
+            return buf, signal.occupied_bw_hz
         std = get_standard(sp.standard)
         if not sp.media:
             frame = generate_frame_iq(
@@ -336,6 +370,8 @@ class ScenarioRunner:
             raise ValueError(t("multi_drone: specify the 'drones' list"))
         if sp.media:
             raise ValueError(t("multi_drone shows patterns only, not an image or a video"))
+        if sp.digital:
+            raise ValueError(t("multi_drone sends FM video only, not a digital link"))
         specs = [
             DroneSpec(
                 pattern=str(d.get("pattern", sp.pattern)),

@@ -15,6 +15,21 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.13.0 — 2026-12-29
+
+### Added
+- **A digital link like DJI's.** `--link dji15|dji30` and `--link-width-mhz` (YAML `link:`,
+  `link_width_mhz:`; GUI «Link», «Link width») send OFDM with random data instead of the FM
+  video, to test a scanner without a drone. It has the marks measured on public RFUAV
+  recordings and one live drone: 15 kHz subcarriers and 7 symbols in 0.5 ms, 9.5 / 18 / 36 MHz,
+  on the air 75 % of the time, one symbol repeated every 0.5 ms across the whole width
+  (O3); 30 kHz, 10.9 / 18 / 36.4 / 46 MHz, 0.5 ms bursts every 2.5 ms (O4). The pause
+  layout, which symbol repeats and QPSK are assumptions, marked so in the README. No
+  picture, no DroneID. The scanner named 27 MSPS files of both DJI15 and DJI30 in every
+  window; not checked on the air. The default signal is the FM video, as before.
+
+---
+
 ## 0.12.0 — 2026-12-27
 
 ### Added

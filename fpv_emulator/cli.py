@@ -22,6 +22,7 @@ import threading
 from . import __version__
 from .backends import PLUTO_BUFFER_MIB_RANGE, TxConfig, file_source, make_sink
 from .bands import load_band_table
+from .digital import FM, LINK_NAMES, DigitalSignal, link_label
 from .config import (
     GAIN_MAX_DB,
     GAIN_MIN_DB,
@@ -37,6 +38,7 @@ from .media import WIDEST_PATTERN, MediaSignal
 from .probe import probe
 from .scenarios import ScenarioRunner, SignalParams
 from .signal_gen import (
+    MAX_TX_RF_BANDWIDTH_HZ,
     check_offset_aliasing,
     generate_frame_iq,
     required_rf_bandwidth_hz,
@@ -67,6 +69,10 @@ def _fmt_event(e: dict) -> str:
             return t("[MEDIA] {file}: video, made while the file is written", file=e.get("file"))
         return t("[MEDIA] {file}: {s} s of video in the buffer, repeated",
                  file=e.get("file"), s=f"{e['seconds']:.2f}")
+    if action == "link":
+        return t("[LINK ] {label}, {width} MHz: {s} s in the buffer, repeated",
+                 label=link_label(e.get("link", FM)), width=f"{e.get('width_mhz', 0):g}",
+                 s=f"{e.get('seconds', 0):.2f}")
     if action == "power":
         return t("[PWR ] {channel} @ {freq} MHz, gain {gain} dB",
                  channel=e.get("channel", "?"), freq=f"{e.get('freq_mhz', 0):.1f}",
@@ -399,6 +405,8 @@ def _cmd_gen(args) -> int:
     std = get_standard(args.standard)
     fs = float(args.sample_rate)
     dev, vtx = float(args.deviation), _vtx_from_args(args)
+    if args.link != FM:
+        return _gen_link(args, opt, fs)
     if args.media:
         shown = WIDEST_PATTERN
         signal_ = MediaSignal(args.media, std, fs, dev, vtx)
@@ -418,6 +426,24 @@ def _cmd_gen(args) -> int:
     print(t("  deviation pp={dev} MHz, occupied bandwidth ~{bw} MHz",
             dev=f"{dev / 1e6:.2f}", bw=f"{bw_hz / 1e6:.1f}"))
     for line in _vtx_from_args(args).describe() + opt.describe(fs, args.out):
+        print("  " + line)
+    return 0
+
+
+def _gen_link(args, opt: FileOptions, fs: float) -> int:
+    """gen for a digital link: no picture, no standard, no deviation."""
+    if args.media:
+        raise ValueError(t("A digital link carries no picture: leave out the image or "
+                           "video file"))
+    signal_ = DigitalSignal(args.link, args.link_width_mhz, fs)
+    reach = signal_.width_hz / 2 + opt.max_offset_hz(opt.seconds or signal_.loop_len / fs)
+    if reach > fs / 2:
+        print(t("[WARN] with the carrier offset the link reaches {mhz} MHz from the centre, "
+                "beyond fs/2: its edge folds over.", mhz=f"{reach / 1e6:.1f}"),
+              file=sys.stderr)
+    n = write_iq(args.out, file_source(signal_, opt), fs, opt)
+    print(t("Wrote {n} samples ({s} s) -> {out}", n=n, s=f"{n / fs:.3f}", out=args.out))
+    for line in signal_.describe() + opt.describe(fs, args.out):
         print("  " + line)
     return 0
 
@@ -492,6 +518,10 @@ def _cmd_tx(args) -> int:
     given = _vtx_args(args)
     if args.media is not None:
         given["media"] = args.media
+    if args.link is not None:
+        given["link"] = args.link
+    if args.link_width_mhz is not None:
+        given["link_width_mhz"] = args.link_width_mhz
     if given:
         scenario["signal"] = {**(scenario.get("signal") or {}), **given}
 
@@ -513,9 +543,19 @@ def _cmd_tx(args) -> int:
     offsets = [float(d.get("offset_mhz", 0.0)) * 1e6 for d in drones]
     pats = ([str(d.get("pattern", "")) for d in drones]
             or [WIDEST_PATTERN if sp.media else sp.pattern])
-    rf_bw = required_rf_bandwidth_hz(
-        sp.deviation_pp_hz, video_bandwidth_hz(pats, get_standard(sp.standard), sp.vtx),
-        offsets, fs)
+    if sp.digital:
+        # before anything opens a board: a width that does not fit is a message
+        width = sp.check_link()
+        rf_bw = min(width, MAX_TX_RF_BANDWIDTH_HZ)
+        if width > MAX_TX_RF_BANDWIDTH_HZ and args.backend == "pluto":
+            print(t("[WARN] the link is {width} MHz wide, the TX filter of the AD9361 stops "
+                    "at {limit} MHz: its edges go out weaker.",
+                    width=f"{width / 1e6:g}", limit=f"{MAX_TX_RF_BANDWIDTH_HZ / 1e6:.0f}"),
+                  file=sys.stderr)
+    else:
+        rf_bw = required_rf_bandwidth_hz(
+            sp.deviation_pp_hz, video_bandwidth_hz(pats, get_standard(sp.standard), sp.vtx),
+            offsets, fs)
     cfg = TxConfig(fs=fs, freq_hz=0.0, gain_db=sp.gain_db, uri=args.uri,
                    rf_bw_hz=rf_bw, device=args.device,
                    serial=args.serial, amp=args.amp,
@@ -525,9 +565,9 @@ def _cmd_tx(args) -> int:
     runner = ScenarioRunner(sink, bt, on_event=lambda e: print(_fmt_event(e)))
     print(t("Backend: {backend}  |  fs={fs} MSPS  |  scenario: {name}",
             backend=args.backend, fs=f"{fs / 1e6:.2f}", name=t(scenario.get("name", ""))))
-    for line in sp.vtx.describe():
+    for line in ([] if sp.digital else sp.vtx.describe()):
         print("  " + line)
-    if args.backend == "file":
+    if args.backend == "file" and not sp.digital:
         std = get_standard(sp.standard)
         reach = max((abs(o) for o in offsets), default=0.0)
         check_offset_aliasing(pats, std, fs, sp.deviation_pp_hz, reach + file_opt.max_offset_hz(
@@ -600,6 +640,16 @@ def build_parser() -> argparse.ArgumentParser:
     media_parent.add_argument(
         "--media", metavar="FILE", default=None,
         help=t("image or video file to show instead of the pattern (needs ffmpeg)"))
+    link_parent = argparse.ArgumentParser(add_help=False)
+    link_parent.add_argument(
+        "--link", choices=LINK_NAMES, default=None,
+        help=t("what is sent: fm = analog FM video (default); dji15, dji30 = OFDM with "
+               "random data that looks like a DJI link (O3: 15 kHz, O4: 30 kHz) to a "
+               "scanner, no picture in it"))
+    link_parent.add_argument(
+        "--link-width-mhz", type=float, default=None, metavar="MHZ",
+        help=t("width of the digital link: dji15 9.5, 18 or 36; dji30 10.9, 18, 36.4 or "
+               "46 (default: the narrowest). It has to fit in 0.9 of the sample rate"))
     # What happens to the signal on its way into a file. None = not given, so that
     # a scenario's own file: block is overridden key by key.
     file_parent = argparse.ArgumentParser(add_help=False)
@@ -719,17 +769,18 @@ def build_parser() -> argparse.ArgumentParser:
                     help=t("subtract our own command -> RF delay (see bench-tx)"))
     pd.set_defaults(func=cmd_latency)
 
-    pg = sub.add_parser("gen", parents=[lang_parent, vtx_parent, media_parent, file_parent],
+    pg = sub.add_parser("gen", parents=[lang_parent, vtx_parent, media_parent, link_parent,
+                                        file_parent],
                         help=t("Generate IQ into a file (no hardware)"))
     pg.add_argument("--pattern", default="color_bars", choices=list_all_patterns())
     pg.add_argument("--standard", default="PAL50")
     pg.add_argument("--sample-rate", default="20e6")
     pg.add_argument("--deviation", default="6e6", help=t("pp deviation, Hz"))
     pg.add_argument("--out", default="out.iq")
-    pg.set_defaults(func=cmd_gen)
+    pg.set_defaults(func=cmd_gen, link=FM)
 
     pt = sub.add_parser("tx", parents=[lang_parent, fw_parent, vtx_parent, media_parent,
-                                       file_parent],
+                                       link_parent, file_parent],
                         help=t("Transmit (Pluto/HackRF/file/null) or run a scenario"))
     pt.add_argument("--backend", default="null",
                     choices=["pluto", "hackrf", "soapy", "file", "null"])

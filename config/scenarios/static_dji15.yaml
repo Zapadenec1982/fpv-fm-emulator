@@ -1,0 +1,15 @@
+name: "Static DJI-like link 5780 MHz"
+type: static
+
+signal:
+  # OFDM with random data, the physical marks of a DJI O3 link (15 kHz subcarriers,
+  # 7 symbols in 0.5 ms, 9.5 MHz, on the air 75 % of the time). No picture: the
+  # standard, pattern and deviation do not apply. dji30 is the O4 variant.
+  link: dji15
+  link_width_mhz: 9.5   # dji15: 9.5, 18 or 36; dji30: 10.9, 18, 36.4 or 46
+  sample_rate: 20.0e6   # the width has to fit in 0.9 of it
+  gain_db: -10
+
+static:
+  freq_mhz: 5780        # where the live drone was heard: 5738-5814 MHz
+  hold_s: 0             # 0 = hold until stopped (Ctrl+C)
