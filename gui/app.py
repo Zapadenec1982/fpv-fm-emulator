@@ -21,7 +21,8 @@ from fpv_emulator.bands import load_band_table
 from fpv_emulator.config import list_scenarios, load_scenario
 from fpv_emulator.firmware import AUTO, PROFILE_KEYS, profile_label
 from fpv_emulator.digital import (
-    FM, LINK_NAMES, LINKS, MAX_WIDTH_OF_FS, check_link, link_channels_mhz, link_label)
+    FM, LINK_BANDS, LINK_NAMES, LINKS, MAX_WIDTH_OF_FS, check_link, link_channels_mhz,
+    link_label)
 from fpv_emulator.fm import occupied_bandwidth_hz
 from fpv_emulator.signal_gen import (
     MAX_TX_RF_BANDWIDTH_HZ,
@@ -39,7 +40,7 @@ from fpv_emulator.video import (
     render_pattern_image,
 )
 from fpv_emulator.media import WIDEST_PATTERN, MediaError, first_picture
-from fpv_emulator.vtx import VtxEffects, parse_sound
+from fpv_emulator.vtx import VtxEffects
 
 try:
     # shared aliasing criterion — keeps the readout and the generator from disagreeing
@@ -149,9 +150,10 @@ def _as_bool(value) -> bool:
 _STATE_TYPES = {
     "backend": str, "uri": str, "device": str, "file": str,
     "serial": str, "amp": _as_bool,
-    "band": str, "channel": str, "link_channel": float, "firmware": str, "hw": str,
+    "band": str, "channel": str, "link_band": str, "link_channel": float,
+    "firmware": str, "hw": str,
     "standard": str, "pattern": str, "mode": str, "media": str,
-    "freq": float, "fs": float, "sound": str,
+    "freq": float, "fs": float,
     "noise": _as_bool, "cnr": float, "cfo": float, "drift": float, "seconds": float,
     "gain": int, "verbose": _as_bool, "pluto_buffer": int,
     "link": str, "link_width": float,
@@ -412,14 +414,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sp_freq.setSuffix(" " + t("MHz"))
         # no setValue() here: _refresh_channels() -> _on_channel_changed() owns this
         # field, and _build_ui() preselects the default channel (R1).
+        self.cb_link_band = QtWidgets.QComboBox()
+        self.cb_link_band.currentIndexChanged.connect(self._on_link_band_changed)
         self.cb_link_channel = QtWidgets.QComboBox()
-        self.cb_link_channel.setToolTip(
-            t("The channels DJI publishes for this link and width."))
         self.cb_link_channel.currentIndexChanged.connect(self._update_readouts)
         self.sp_freq.valueChanged.connect(self._update_readouts)
         f.addRow(t("Band:"), self.cb_band)
         f.addRow(t("Channel:"), self.cb_channel)
         f.addRow(t("Carrier:"), self.sp_freq)
+        f.addRow(t("DJI band:"), self.cb_link_band)
         f.addRow(t("DJI channel:"), self.cb_link_channel)
         col.addWidget(gb_fr)
 
@@ -436,7 +439,8 @@ class MainWindow(QtWidgets.QMainWindow):
               "or receiver would take it. What was measured and what is assumed: README."))
         self.cb_link_width = QtWidgets.QComboBox()
         self.cb_link_width.setToolTip(
-            t("Width of the digital link. The channels on offer depend on it."))
+            t("Width of the digital link. The channels on offer depend on it, and the "
+              "band decides which widths there are."))
         self.cb_link_width.currentIndexChanged.connect(self._on_link_width_changed)
         self.cb_link.currentIndexChanged.connect(self._on_link_changed)
         self.cb_std = QtWidgets.QComboBox()
@@ -465,21 +469,12 @@ class MainWindow(QtWidgets.QMainWindow):
         media_row.addWidget(self.btn_media)
         self._media_shown = ""
         self._noise_shown = False
-        self.cb_sound = QtWidgets.QComboBox()
-        self.cb_sound.addItem(t("off"), "")
-        for mhz in ("6.0", "6.5", "6.0,6.5"):       # as the CLI takes them
-            self.cb_sound.addItem(mhz.replace(",", " + ") + " " + t("MHz"), mhz)
-        self.cb_sound.setToolTip(
-            t("FM sound subcarrier with a 1 kHz tone, at the level the RTC6705 "
-              "transmitter chip gives it. It widens the signal to about 20 MHz."))
-        self.cb_sound.currentIndexChanged.connect(self._update_readouts)
         self.cb_std.currentIndexChanged.connect(self._update_readouts)
         f.addRow(t("Link:"), self.cb_link)
         f.addRow(t("Link width:"), self.cb_link_width)
         f.addRow(t("Standard:"), self.cb_std)
         f.addRow(t("Pattern:"), self.cb_pattern)
         f.addRow(t("Image/video:"), media_row)
-        f.addRow(t("Sound:"), self.cb_sound)
         col.addWidget(gb_sig)
 
         # what happens to the signal on its way into a file (backend=file only)
@@ -608,12 +603,12 @@ class MainWindow(QtWidgets.QMainWindow):
             "hw": self.cb_hw.currentText(),
             "link": self.cb_link.currentData(),
             "link_width": self.cb_link_width.currentData() or 0.0,
+            "link_band": self.cb_link_band.currentData() or "",
             "link_channel": self.cb_link_channel.currentData() or 0.0,
             "standard": self.cb_std.currentText(),
             "pattern": self.cb_pattern.currentText(),
             "media": self.ed_media.text().strip(),
             "fs": self.sp_fs.value(),
-            "sound": self.cb_sound.currentData(),
             "noise": self.chk_noise.isChecked(),
             "cnr": self.sp_cnr.value(),
             "cfo": self.sp_cfo.value(),
@@ -678,6 +673,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cb_link.blockSignals(True)
             self.cb_link.setCurrentIndex(i_link)
             self.cb_link.blockSignals(False)
+        self._fill_link_bands(state.get("link_band"))
         self._fill_link_widths(state.get("link_width"), state.get("link_channel"))
         i_fw = self.cb_fw.findData(state.get("firmware"))
         if i_fw >= 0:
@@ -719,7 +715,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 spin.blockSignals(False)
 
         self.chk_noise.setChecked(bool(state.get("noise")))
-        self.cb_sound.setCurrentIndex(max(0, self.cb_sound.findData(state.get("sound") or "")))
         self.chk_verbose.setChecked(bool(state.get("verbose")))
 
         gain = int(state.get("gain", self.sl_gain.value()))
@@ -803,16 +798,29 @@ class MainWindow(QtWidgets.QMainWindow):
     def _link(self) -> str:
         return self.cb_link.currentData() or FM
 
-    def _fill_link_widths(self, keep=None, keep_channel=None) -> None:
-        """The widths of the chosen link that the backend can send; ``keep`` stays selected
-        if it is one of them."""
+    def _fill_link_bands(self, keep=None) -> None:
+        """The bands of the chosen link; ``keep`` stays selected if it is one of them."""
         link = self._link()
+        keep = self.cb_link_band.currentData() if keep is None else keep
+        bands = [b for b in LINK_BANDS if link != FM and b in LINKS[link].channels_mhz]
+        self.cb_link_band.blockSignals(True)
+        self.cb_link_band.clear()
+        for band in bands:
+            self.cb_link_band.addItem(t("{ghz} GHz", ghz=band), band)
+        self.cb_link_band.setCurrentIndex(bands.index(keep) if keep in bands else 0)
+        self.cb_link_band.blockSignals(False)
+
+    def _fill_link_widths(self, keep=None, keep_channel=None) -> None:
+        """The widths of the chosen link that the band has and the backend can send;
+        ``keep`` stays selected if it is one of them."""
+        link = self._link()
+        band = self.cb_link_band.currentData()
         keep = self.cb_link_width.currentData() if keep is None else keep
         room = MAX_WIDTH_OF_FS * self._fs_ceiling_hz() / 1e6
         self.cb_link_width.blockSignals(True)
         self.cb_link_width.clear()
         for mhz in (LINKS[link].widths_mhz if link != FM else ()):
-            if mhz <= room:
+            if mhz <= room and link_channels_mhz(link, mhz, band):
                 self.cb_link_width.addItem(f"{mhz:g} " + t("MHz"), mhz)
         i = self.cb_link_width.findData(keep) if keep else -1
         self.cb_link_width.setCurrentIndex(max(0, i))
@@ -820,16 +828,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self._fill_link_channels(keep_channel)
 
     def _fill_link_channels(self, keep=None) -> None:
-        """The channels DJI gives the chosen link at the chosen width."""
+        """The channels of the chosen link in the chosen band at the chosen width."""
+        band = self.cb_link_band.currentData()
         width = self.cb_link_width.currentData()
         keep = self.cb_link_channel.currentData() if keep is None else keep
         self.cb_link_channel.blockSignals(True)
         self.cb_link_channel.clear()
-        for n, mhz in enumerate(link_channels_mhz(self._link(), width) if width else (), 1):
+        for n, mhz in enumerate(
+                link_channels_mhz(self._link(), width, band) if width else (), 1):
             self.cb_link_channel.addItem(f"{n}  ({mhz:g})", mhz)
         i = self.cb_link_channel.findData(keep) if keep else -1
         self.cb_link_channel.setCurrentIndex(max(0, i))
         self.cb_link_channel.blockSignals(False)
+
+    def _on_link_band_changed(self, _index: int = 0):
+        self._fill_link_widths()
+        self._update_readouts()
 
     def _on_link_width_changed(self, _index: int = 0):
         self._fill_link_channels()
@@ -856,14 +870,13 @@ class MainWindow(QtWidgets.QMainWindow):
             share = 0.75 if roomy else MAX_WIDTH_OF_FS
             return next(fs for fs in (20e6, 27e6, 54e6, 61.44e6) if width <= share * fs)
         std = self.cb_std.currentText()
-        if roomy and (self.cb_sound.currentData() or std == "NTSC60"):
-            # The sound takes the signal past 20 MHz. Both rates hold a whole line, which
-            # NTSC60 needs for its colours; PAL625 at 27 would not fit in 16 MiB.
-            return 27e6 if std.startswith("NTSC") else 25e6
+        if roomy and std == "NTSC60":
+            return 27e6         # holds a whole line, which NTSC60 needs for its colours
         return SignalParams().sample_rate
 
     def _on_link_changed(self, _index: int = 0):
         """FM video or a digital link: the video settings mean nothing to the second."""
+        self._fill_link_bands()
         self._fill_link_widths()
         if self._link() == FM:
             if self._noise_shown:
@@ -903,13 +916,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "deviation_pp_hz": SignalParams().deviation_pp_hz,
             "gain_db": float(self.sl_gain.value()),
             "media": None if digital else (self.ed_media.text().strip() or None),
-            **self._current_vtx().to_dict(),
         }
-
-    def _current_vtx(self) -> VtxEffects:
-        """The sound is all a working transmitter lets one choose. The other effects are
-        tests of a decoder: a scenario or the command line switches them on."""
-        return VtxEffects(sound_mhz=parse_sound(self.cb_sound.currentData()))
 
     def _current_file(self) -> dict:
         """The «File output» group as a scenario's file: block."""
@@ -1031,7 +1038,7 @@ class MainWindow(QtWidgets.QMainWindow):
             pattern = self.cb_pattern.currentText()
             fs = sig["sample_rate"]
             dev = sig["deviation_pp_hz"]
-            vtx = self._current_vtx()
+            vtx = VtxEffects()
             freq = self._carrier_mhz() * 1e6
             alias_patterns = [pattern]
             if media:
@@ -1436,26 +1443,31 @@ class MainWindow(QtWidgets.QMainWindow):
         for w in (self.cb_backend, self.cb_mode, self.cb_lang, self.btn_probe):
             w.setEnabled(not running)
         # a scenario takes its carrier from its file: a channel picked here went nowhere
-        for w in (self.sp_freq, self.cb_band, self.cb_channel, self.cb_link_channel):
+        link_tip = t("At 5.8 GHz these are the channels DJI publishes. At 2.4 GHz they come "
+                     "from recordings of an Air 3S; a wide link there, and any at 5.1 GHz, "
+                     "goes out in the middle of the range certified with the FCC.")
+        for w, tip in ((self.sp_freq, ""), (self.cb_band, ""), (self.cb_channel, ""),
+                       (self.cb_link_band, link_tip), (self.cb_link_channel, link_tip)):
             w.setEnabled(not running and not scenario_mode)
             w.setToolTip(t("The scenario file sets the carrier. Choose «Manual carrier "
                            "(static)» to send on a channel of your own; a digital link "
-                           "is chosen there under «Link».") if scenario_mode else "")
+                           "is chosen there under «Link».") if scenario_mode else tip)
         # backend-specific fields: only the selected backend's, and none on air
         self._sync_backend_controls()
         # in scenario mode the YAML file owns the whole Signal group
         manual_signal = (not running) and (not scenario_mode)
-        for w in (self.cb_link, self.cb_link_width, self.cb_std, self.cb_sound,
+        for w in (self.cb_link, self.cb_link_width, self.cb_std,
                   self.ed_media, self.btn_media):
             w.setEnabled(manual_signal)
         # what the chosen link does not read is not shown
         fm = self._link() == FM
-        for row in (self.cb_std, self.cb_pattern, self._media_row, self.cb_sound):
+        for row in (self.cb_std, self.cb_pattern, self._media_row):
             self._form_sig.setRowVisible(row, fm)
         self._form_sig.setRowVisible(self.cb_link_width, not fm)
         for row in (self.cb_band, self.cb_channel, self.sp_freq):
             self._form_freq.setRowVisible(row, fm)
-        self._form_freq.setRowVisible(self.cb_link_channel, not fm)
+        for row in (self.cb_link_band, self.cb_link_channel):
+            self._form_freq.setRowVisible(row, not fm)
         self.gb_file.setEnabled(manual_signal)      # the scenario's file: block rules
         self.gb_sig.setToolTip(
             t("The scenario file sets the standard, pattern, sample rate and "

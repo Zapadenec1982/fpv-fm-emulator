@@ -116,7 +116,7 @@ scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
 docs/             the emulator compared with recordings of a real VTX
-tests/            offline core tests (pytest, 533 of them)
+tests/            offline core tests (pytest, 534 of them)
 ```
 
 ---
@@ -181,9 +181,9 @@ It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
   −89 dB and 6000 MHz.
 - **Frequency:** band/channel or a manually entered carrier, from 900 MHz up (the lowest
   channel of `bands.yaml`). A digital link has only
-  [the channels DJI publishes](#a-digital-link-like-djis).
+  [the bands and channels DJI drones use](#a-digital-link-like-djis).
 - **Signal:** the link (analog video or DJI-like), standard, pattern (preview in color) or
-  [an image or a video file](#image-or-video-instead-of-the-pattern), sound subcarrier.
+  [an image or a video file](#image-or-video-instead-of-the-pattern).
   **Only what a working transmitter really varies**: the deviation is always 7 MHz, checked on
   a real detector, and the board gets the sample rate the signal needs, 20 MSPS as a rule.
   The rest is for the command line and [scenarios](#transmitter-effects).
@@ -196,14 +196,13 @@ It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
 - **Language:** a selector in the **Output** panel switches the interface between
   English and Ukrainian.
 
-Here an image goes into a file as PAL625, with sound, noise and a carrier
-offset:
+Here an image goes into a file as PAL625, with noise and a carrier offset:
 
-![An image written to a file with sound and noise](docs/screenshot-file.png)
+![An image written to a file with noise](docs/screenshot-file.png)
 
 **The window reopens where you left it.** Every setting — backend, URI, HackRF serial
-and amplifier, band and channel, carrier, standard, pattern, image or video file, sound,
-link with its width and channel, file output, power, firmware profile, mode and language — is saved when you close the window and when you press Start, and
+and amplifier, band and channel, carrier, standard, pattern, image or video file,
+link with its band, width and channel, file output, power, firmware profile, mode and language — is saved when you close the window and when you press Start, and
 restored on the next launch. The event log is not kept: yesterday's log in a fresh
 window reads as if it belonged to this session. A saved value that no longer exists
 (a renamed pattern, a band removed from `bands.yaml`) is quietly dropped and the
@@ -299,16 +298,16 @@ The GUI sends NTSC60 to a Pluto at 27 MSPS, twice 13.5, for this reason. Where t
 
 By default the video reaches the modulator exactly as generated. A real transmitter is
 not that clean, and a detector that only ever saw the ideal signal is not tested
-against it. Each effect is an option and is **off by default**. The GUI has only the sound:
-the others make a signal that few transmitters send and many receivers do not take, a test
-for the command line or a scenario.
+against it. Each effect is an option and is **off by default**. The GUI has none of them:
+a drone sends video only, and the rest makes a signal that few transmitters send and many
+receivers do not take, a test for the command line or a scenario.
 
-| Effect | YAML (`signal:`) | CLI | GUI |
-|---|---|---|---|
-| AC coupling, time constant in ms (0 = off) | `ac_tau_ms: 13` | `--ac-tau-ms 13` | — |
-| Sound subcarrier, MHz: 6.0, 6.5 or both (0 = off) | `sound_mhz: 6.5` or `[6.0, 6.5]` | `--sound-mhz 6.5` or `6.0,6.5` | **Sound** |
-| Inverted video | `inverted: true` | `--inverted` | — |
-| CCIR 405 pre-emphasis | `preemphasis: true` | `--preemphasis` | — |
+| Effect | YAML (`signal:`) | CLI |
+|---|---|---|
+| AC coupling, time constant in ms (0 = off) | `ac_tau_ms: 13` | `--ac-tau-ms 13` |
+| Sound subcarrier, MHz: 6.0, 6.5 or both (0 = off) | `sound_mhz: 6.5` or `[6.0, 6.5]` | `--sound-mhz 6.5` or `6.0,6.5` |
+| Inverted video | `inverted: true` | `--inverted` |
+| CCIR 405 pre-emphasis | `preemphasis: true` | `--preemphasis` |
 
 **AC coupling.** The transmitter's input capacitor holds the average level, so the long
 pulses of the vertical sync push the baseline up and it creeps back with this time
@@ -413,7 +412,8 @@ python -m fpv_emulator.cli tx --backend pluto --freq-mhz 5789.5 --link dji30 --s
 A scenario: [config/scenarios/static_dji15.yaml](config/scenarios/static_dji15.yaml), on
 5768.5 MHz. A scenario takes its carrier from its file, so in the GUI the channel fields are
 locked while one is chosen: for a link on a channel of your own, choose **Manual carrier
-(static)**, then **Link**, **Link width** and **DJI channel**.
+(static)**, then **Link**, **DJI band**, **Link width** and
+**DJI channel**.
 The numbers below were measured by the scanner this mode is made for, on public
 RFUAV recordings and one live drone heard at
 5738–5814 MHz. What nobody measured is **assumed** and marked so:
@@ -426,14 +426,22 @@ RFUAV recordings and one live drone heard at
 | On the air | measured 73–79 %; here 75 %: three 0.5 ms slots in every 2 ms, the fourth silent (**assumed**) | measured ≈ 20 % in bursts; here a 0.5 ms burst every 2.5 ms (**assumed**) |
 | Repeated symbol | one of the seven, every 0.5 ms, the whole width (the rest new each time); here the first of each slot (**which one: assumed**) | every 2.5, 5 and 7.5 ms; here the first of each burst (**assumed**) |
 | Subcarriers | QPSK (**assumed**) | QPSK (**assumed**) |
-| Channels, MHz | 5768.5 / 5804.5 / 5839.5; 5794.5 at 36 MHz | 5768.5 / 5789.5 / 5814.5; 5794.5 at 36.4 and 46 MHz |
+| 5.8 GHz, MHz | 5768.5 / 5804.5 / 5839.5; 5794.5 at 36 MHz | 5768.5 / 5789.5 / 5814.5; 5794.5 at 36.4 and 46 MHz |
+| 2.4 GHz, MHz | 2420.5 / 2440.5 / 2460.5 (**assumed**: recorded from an O4); 2437.5 at 36 MHz | 2420.5 / 2440.5 / 2460.5; 2437.5 at 36.4 and 46 MHz |
+| 5.1 GHz, MHz | — | 5200, up to 36.4 MHz wide |
 
-- **The channels are DJI's own**, from the specifications of the
+- **At 5.8 GHz the channels are DJI's own**, from the specifications of the
   [O3](https://www.dji.com/support/product/o3-air-unit) and
-  [O4](https://www.dji.com/my/support/product/o4-air-unit) Air Units; the GUI offers no others.
+  [O4](https://www.dji.com/my/support/product/o4-air-unit) Air Units.
   That widths up to 18 MHz are DJI's «10» and «20 MHz», and the wider ones «40» and «60 MHz»,
-  is **assumed**. The O4 also works at 5170–5250 MHz and has a racing mode, but DJI publishes
-  no channels for them. The command line and scenarios still take any carrier.
+  is **assumed**.
+- **At 2.4 and 5.1 GHz DJI publishes no channels.** The three narrow ones at 2.4 GHz are where
+  [recordings of an Air 3S](https://github.com/huangjiansheng321-cloud/dji-drone-ocusync-research)
+  had its video. The rest is the middle of the range certified with the FCC for the
+  [Avata 2](https://fccid.io/SS3-QF3W4K23) and [Mini 4 Pro](https://fccid.io/SS3-MT4MFVD23),
+  not a recorded channel, and which width a range belongs to is **assumed**. The O3 Air Unit
+  itself only receives at 2.4 GHz; an Air 2S or a Mavic 3 transmits there.
+- **The GUI offers no other channels**; the command line and scenarios take any carrier.
 - **The width has to fit in 0.9 of the sample rate.** The GUI picks the rate itself and offers
   a HackRF only the widths it can send. At 20 MSPS (a HackRF's maximum) and
   27 MSPS that is 9.5, 10.9 and 18 MHz. 36 and 36.4 MHz need 40.4 MSPS or more, 46 MHz
@@ -687,7 +695,7 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-533 offline tests, no hardware required; ten of them need an external decoder (below) and
+534 offline tests, no hardware required; ten of them need an external decoder (below) and
 ten need ffmpeg, and they are skipped without it. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and

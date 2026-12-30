@@ -382,28 +382,21 @@ def test_a_hackrf_carrier_reaches_7250_and_a_pluto_stops_at_6000(qt_app, setting
 
 
 # --------------------------- transmitter effects ----------------------------
-def test_the_sound_is_off_at_first_and_survives_a_restart(qt_app, settings):
+def test_the_manual_signal_has_no_transmitter_effects(qt_app, settings):
+    """A drone sends video only: the sound, like the other effects, is for the command line."""
     from fpv_emulator.vtx import VtxEffects
     w = _window(settings)
     assert VtxEffects.from_dict(w._current_signal()) == VtxEffects()
-    w.cb_sound.setCurrentIndex(w.cb_sound.findData("6.0,6.5"))
-    want = VtxEffects(sound_mhz=(6.0, 6.5))
-    assert VtxEffects.from_dict(w._current_signal()) == want
-    assert "6.0 + 6.5 MHz, -27.5 dBc" in w.lbl_read.text()
-    w._save_state()
-    again = _window(settings)
-    assert again._current_vtx() == want
-    again._set_running(True)
-    assert not again.cb_sound.isEnabled(), "the running signal would not follow it"
+    assert not hasattr(w, "cb_sound")
 
 
-def test_the_sound_carrier_is_inside_the_filter_the_board_gets(qt_app, settings):
+def test_the_sound_of_a_scenario_is_inside_the_filter_the_board_gets(qt_app, settings):
     w = _window(settings)
     w.cb_pattern.setCurrentText("black")
-    narrow = w._rf_bw_for(w._build_scenario(), 40e6)
-    w.cb_sound.setCurrentIndex(w.cb_sound.findData("6.5"))
-    assert w._rf_bw_for(w._build_scenario(), 40e6) == pytest.approx(7e6 + 2 * 6.525e6)
-    assert narrow < 12e6
+    scenario = w._build_scenario()
+    assert w._rf_bw_for(scenario, 40e6) < 12e6
+    scenario["signal"]["sound_mhz"] = 6.5
+    assert w._rf_bw_for(scenario, 40e6) == pytest.approx(7e6 + 2 * 6.525e6)
 
 
 # ------------------------------- file output --------------------------------
@@ -577,9 +570,10 @@ def test_a_digital_link_is_chosen_and_restored(qt_app, settings):
     w.cb_link_width.setCurrentIndex(w.cb_link_width.findData(18.0))
     w.cb_link_channel.setCurrentIndex(1)
     # what only the FM video reads is out of the way
-    for box in (w.cb_std, w.cb_pattern, w.ed_media, w.btn_media, w.cb_sound,
+    for box in (w.cb_std, w.cb_pattern, w.ed_media, w.btn_media,
                 w.cb_band, w.cb_channel, w.sp_freq):
         assert box.isHidden()
+    assert w.cb_link_band.currentData() == "5.8", "the link must open where it always was"
     assert w._build_scenario()["static"]["freq_mhz"] == 5789.5
     sig = w._build_scenario()["signal"]
     assert sig["link"] == "dji30" and sig["link_width_mhz"] == 18.0 and sig["media"] is None
@@ -595,10 +589,35 @@ def test_a_digital_link_is_chosen_and_restored(qt_app, settings):
         again._build_scenario()["signal"]["link_width_mhz"] is None
 
 
+def test_the_band_of_a_digital_link_is_chosen_and_restored(qt_app, settings):
+    w = _window(settings)
+    assert w.cb_link_band.isHidden()
+    w.cb_link.setCurrentIndex(w.cb_link.findData("dji30"))
+    assert not w.cb_link_band.isHidden()
+    w.cb_link_width.setCurrentIndex(w.cb_link_width.findData(46.0))
+    w.cb_link_band.setCurrentIndex(w.cb_link_band.findData("5.1"))
+    assert w.cb_link_width.findData(46.0) < 0 and w._carrier_mhz() == 5200.0
+    w.cb_link_band.setCurrentIndex(w.cb_link_band.findData("2.4"))
+    w.cb_link_width.setCurrentIndex(w.cb_link_width.findData(18.0))
+    w.cb_link_channel.setCurrentIndex(2)
+    w._save_state()
+
+    again = _window(settings)
+    assert again.cb_link_band.currentData() == "2.4"
+    assert again.cb_link_width.currentData() == 18.0 and again._carrier_mhz() == 2460.5
+    # the O3 keeps the band it shares, and leaves the one it does not have
+    again.cb_link.setCurrentIndex(again.cb_link.findData("dji15"))
+    assert again._carrier_mhz() == 2460.5
+    again.cb_link.setCurrentIndex(again.cb_link.findData("dji30"))
+    again.cb_link_band.setCurrentIndex(again.cb_link_band.findData("5.1"))
+    again.cb_link.setCurrentIndex(again.cb_link.findData("dji15"))
+    assert again.cb_link_band.currentData() == "5.8" and again._carrier_mhz() == 5768.5
+
+
 def test_a_scenario_locks_the_channel_it_would_ignore(qt_app, settings):
     """A scenario sends on the carrier of its file; the channel fields went nowhere."""
     w = _window(settings)
-    fields = (w.sp_freq, w.cb_band, w.cb_channel, w.cb_link_channel)
+    fields = (w.sp_freq, w.cb_band, w.cb_channel, w.cb_link_band, w.cb_link_channel)
     assert all(f.isEnabled() for f in fields)
     w.cb_mode.setCurrentIndex(1)
     assert not any(f.isEnabled() for f in fields)
@@ -618,42 +637,48 @@ def test_every_manual_choice_is_a_signal_that_exists(qt_app, settings, backend):
     w.cb_backend.setCurrentText(backend)
     for i in range(w.cb_std.count()):
         w.cb_std.setCurrentIndex(i)
-        for j in range(w.cb_sound.count()):
-            w.cb_sound.setCurrentIndex(j)
-            sig = w._current_signal()
-            fs = sig["sample_rate"]
-            assert sig["deviation_pp_hz"] == 7e6 and 20e6 <= fs <= w._fs_ceiling_hz()
-            assert "ALIASING" not in w.lbl_read.text()
-            std = get_standard(sig["standard"])
-            assert std.loop_samples(fs) * 4 <= 16 * 2 ** 20, "over the default Pluto buffer"
-            top = 6.5 in sig["sound_mhz"]         # 20.05 MHz wide
-            assert ("cut off" in w.lbl_read.text()) == (top and fs == 20e6)
+        sig = w._current_signal()
+        fs = sig["sample_rate"]
+        assert sig["deviation_pp_hz"] == 7e6 and 20e6 <= fs <= w._fs_ceiling_hz()
+        assert "ALIASING" not in w.lbl_read.text() and "cut off" not in w.lbl_read.text()
+        std = get_standard(sig["standard"])
+        assert std.loop_samples(fs) * 4 <= 16 * 2 ** 20, "over the default Pluto buffer"
     for link in ("dji15", "dji30"):
         w.cb_link.setCurrentIndex(w.cb_link.findData(link))
-        assert w.cb_link_width.count() >= 2
-        for i in range(w.cb_link_width.count()):
-            w.cb_link_width.setCurrentIndex(i)
-            sig = w._current_signal()
-            _, width = check_link(link, sig["link_width_mhz"], sig["sample_rate"])
-            assert sig["sample_rate"] <= w._fs_ceiling_hz()
-            assert w.cb_link_channel.count() == (3 if width < 20e6 else 1)
-            for k in range(w.cb_link_channel.count()):
-                w.cb_link_channel.setCurrentIndex(k)
-                at = w._build_scenario()["static"]["freq_mhz"] * 1e6
-                assert 5725e6 <= at - width / 2 and at + width / 2 <= 5850e6
+        bands = [w.cb_link_band.itemData(b) for b in range(w.cb_link_band.count())]
+        assert bands == (["5.8", "2.4"] if link == "dji15" else ["5.8", "2.4", "5.1"])
+        for b, band in enumerate(bands):
+            w.cb_link_band.setCurrentIndex(b)
+            low, high = {"2.4": (2400e6, 2483.5e6), "5.1": (5170e6, 5250e6),
+                         "5.8": (5725e6, 5850e6)}[band]
+            assert w.cb_link_width.count() >= 2
+            for i in range(w.cb_link_width.count()):
+                w.cb_link_width.setCurrentIndex(i)
+                sig = w._current_signal()
+                _, width = check_link(link, sig["link_width_mhz"], sig["sample_rate"])
+                assert sig["sample_rate"] <= w._fs_ceiling_hz()
+                assert w.cb_link_channel.count() == (
+                    3 if width < 20e6 and band != "5.1" else 1)
+                assert band != "5.1" or width <= 40e6, "no 60 MHz mode is certified there"
+                for k in range(w.cb_link_channel.count()):
+                    w.cb_link_channel.setCurrentIndex(k)
+                    at = w._build_scenario()["static"]["freq_mhz"] * 1e6
+                    assert low <= at - width / 2 and at + width / 2 <= high
 
 
 def test_settings_that_are_gone_are_left_in_the_old_file(qt_app, settings):
     """A 0.13 window could have saved a deviation no receiver takes for video."""
+    from fpv_emulator.vtx import VtxEffects
     settings.beginGroup("state")
     for key, value in (("dev", "0.1"), ("ac_tau", "1"), ("inverted", "true"),
-                       ("preemphasis", "true"), ("fs", "17"), ("freq", "5733")):
+                       ("preemphasis", "true"), ("sound", "6.0,6.5"), ("fs", "17"),
+                       ("freq", "5733")):
         settings.setValue(key, value)
     settings.endGroup()
     w = _window(settings)
     sig = w._current_signal()
     assert sig["deviation_pp_hz"] == 7e6 and sig["sample_rate"] == 20e6
-    assert not sig["inverted"] and not sig["preemphasis"] and sig["ac_tau_ms"] == 0
+    assert VtxEffects.from_dict(w._build_scenario()["signal"]) == VtxEffects()
     assert w._build_scenario()["static"]["freq_mhz"] == pytest.approx(5733.0)
 
 

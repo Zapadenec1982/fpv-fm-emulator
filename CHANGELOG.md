@@ -20,15 +20,17 @@ error dialog, at the top of `probe`, and via `--version`.
 ### Changed
 - **GUI: only settings a real signal has.** «Deviation», «AC coupling», «Inverted video»,
   «CCIR 405 pre-emphasis» and «Color burst» are gone: they could be set so that no detector
-  takes the signal for video. The deviation is always 7 MHz, as the GUI opened with, and what
-  an older version saved for these fields is ignored. The command line and scenarios keep
-  them all.
-- **GUI: the sample rate is chosen by the signal.** 20 MSPS as before; on a Pluto 25 (PAL) or
-  27 MSPS (NTSC) with sound, which does not fit in 20, 27 for NTSC60, whose colours were off
-  at 20, and up to 61.44 for the wide digital links. A file keeps the field, under «File output».
-  The rates above 20 MSPS were not tried on a board.
-- **GUI: a digital link goes out only on DJI's own channels**, from its specifications: 5768.5,
-  5804.5, 5839.5 MHz (O3), 5768.5, 5789.5, 5814.5 MHz (O4), 5794.5 MHz for the wide ones. A
+  takes the signal for video. «Sound» is gone too: a drone sends video only. The deviation
+  is always 7 MHz, as the GUI opened with, and what an older version saved for these fields
+  is ignored. The command line and scenarios keep them all.
+- **GUI: the sample rate is chosen by the signal.** 20 MSPS as before; on a Pluto
+  27 for NTSC60, whose colours were off at 20, and up to 61.44 for the wide digital links. A
+  file keeps the field, under «File output». The rates above 20 MSPS were not tried on a board.
+- **GUI: a digital link goes out only where DJI drones send video**, by «DJI band» and «DJI
+  channel». 5.8 GHz, from DJI's specifications: 5768.5, 5804.5, 5839.5 MHz (O3), 5768.5,
+  5789.5, 5814.5 MHz (O4), 5794.5 MHz for the wide ones. 2.4 GHz: 2420.5, 2440.5, 2460.5 MHz,
+  as recorded from an Air 3S, 2437.5 MHz for the wide ones. 5.1 GHz, O4 only: 5200 MHz. The
+  last two are the middle of the ranges certified with the FCC, not recorded channels. A
   HackRF is offered only the widths that fit in its 20 MSPS.
 - **GUI: a field that does not apply is not shown**, instead of greyed out: the settings of
   the other backends, the video settings of a digital link. «HW range» moved to «Output». The

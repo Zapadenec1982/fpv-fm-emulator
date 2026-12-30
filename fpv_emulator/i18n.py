@@ -212,7 +212,6 @@ CATALOG_UK: Dict[str, str] = {
     "carrier offset, Hz": "зсув несучої, Гц",
     "carrier drift, Hz per second": "дрейф несучої, Гц за секунду",
     "noise seed (default 1): the same seed repeats the same noise": "зерно шуму (типово 1): те саме зерно дає той самий шум",
-    "off": "вимкнено",
     "Field '{field}' must be true or false, got '{value}'": "Поле '{field}' має бути true або false, отримано '{value}'",
     "The sound subcarrier (sound_mhz) must be 6.0, 6.5 or both, got {value}": "Звукова піднесуча (sound_mhz) має бути 6.0, 6.5 або обидві, отримано {value}",
     "A sound subcarrier of {mhz} MHz needs a sample rate above {min} MSPS": "Звукова піднесуча {mhz} МГц потребує частоти дискретизації понад {min} MSPS",
@@ -222,7 +221,6 @@ CATALOG_UK: Dict[str, str] = {
     "inverted video: the sync tip is the highest frequency instead of the lowest": "інвертоване відео: вершина синхри — найвища частота замість найнижчої",
     "video pre-emphasis by CCIR 405 (ITU-R F.405-1)": "передспотворення відео за CCIR 405 (ITU-R F.405-1)",
     "FM sound subcarrier with a 1 kHz tone: 6.0, 6.5 or both as 6.0,6.5; 0 = off (default)": "ЧМ-піднесуча звуку з тоном 1 кГц: 6.0, 6.5 або обидві як 6.0,6.5; 0 = вимкнено (типово)",
-    "Sound:": "Звук:",
     "Showing an image or a video needs ffmpeg, and it is not on the PATH. Install it (Windows: winget install ffmpeg; Linux: apt install ffmpeg; macOS: brew install ffmpeg).": "Щоб показати зображення або відео, потрібен ffmpeg, а в PATH його немає. Встановіть його (Windows: winget install ffmpeg; Linux: apt install ffmpeg; macOS: brew install ffmpeg).",
     "No such image or video file: {path}": "Немає такого файлу зображення чи відео: {path}",
     "ffmpeg found no picture in {path}: {reason}": "ffmpeg не знайшов картинки в {path}: {reason}",
@@ -239,7 +237,6 @@ CATALOG_UK: Dict[str, str] = {
     "An image or a video file shown instead of the pattern (needs ffmpeg). A Pluto repeats the first fraction of a second of a video, a HackRF or SoapySDR device several seconds, a file holds as much as its length says.": "Файл зображення або відео, який показати замість патерна (потрібен ffmpeg). Pluto повторює першу частку секунди відео, HackRF або пристрій SoapySDR — кілька секунд, у файл потрапляє стільки, скільки задано тривалістю.",
     "Choose an image or a video file": "Вибрати файл зображення або відео",
     "Picture:     {file}": "Картинка:    {file}",
-    "FM sound subcarrier with a 1 kHz tone, at the level the RTC6705 transmitter chip gives it. It widens the signal to about 20 MHz.": "ЧМ-піднесуча звуку з тоном 1 кГц, з рівнем, який дає мікросхема передавача RTC6705. Розширює сигнал приблизно до 20 МГц.",
     "AC coupling: {tau} ms": "AC-звʼязок: {tau} мс",
     "AC-coupled transmitter: time constant of the baseline drift after the vertical sync, ms; 0 = off (default). About 13 fits the one real transmitter measured": "передавач зі звʼязком по змінному струму: стала часу, з якою базова лінія повертається після кадрової синхри, мс; 0 = вимкнено (типово). Близько 13 відповідає єдиному виміряному реальному передавачу",
     "The AC coupling time constant must be 0 (off) or a positive number of milliseconds, got {value}": "Стала часу AC-звʼязку має бути 0 (вимкнено) або додатним числом мілісекунд, отримано {value}",
@@ -457,10 +454,18 @@ CATALOG_UK: Dict[str, str] = {
         "⚠ Ширше за TX-фільтр AD9361 ({limit} МГц): краї вийдуть слабшими.",
     "DJI channel:":
         "Канал DJI:",
-    "The channels DJI publishes for this link and width.":
-        "Канали, які DJI публікує для цього лінку й ширини.",
-    "Width of the digital link. The channels on offer depend on it.":
-        "Ширина цифрового лінку. Від неї залежить перелік каналів.",
+    "DJI band:":
+        "Діапазон DJI:",
+    "{ghz} GHz": "{ghz} ГГц",
+    "At 5.8 GHz these are the channels DJI publishes. At 2.4 GHz they come from recordings "
+    "of an Air 3S; a wide link there, and any at 5.1 GHz, goes out in the middle of the "
+    "range certified with the FCC.":
+        "На 5.8 ГГц це канали, які публікує DJI. На 2.4 ГГц їх узято із записів Air 3S; "
+        "широкий лінк там і будь-який на 5.1 ГГц іде посередині меж, сертифікованих у FCC.",
+    "Width of the digital link. The channels on offer depend on it, and the band decides "
+    "which widths there are.":
+        "Ширина цифрового лінку. Від неї залежить перелік каналів, а від діапазону — "
+        "перелік ширин.",
     "Sample rate of the file: what the program that reads it expects. A board gets its rate by itself, from what the signal needs.":
         "Частота дискретизації файлу: та, якої чекає програма, що його читатиме. Для плати її вибрано автоматично, за потребою сигналу.",
     "⚠ A little wider than this device can send: the very edges are cut off.":
