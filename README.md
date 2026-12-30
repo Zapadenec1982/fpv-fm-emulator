@@ -38,7 +38,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.13.2](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.13.2.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.14.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.14.0.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([what is new](https://github.com/Zapadenec1982/fpv-fm-emulator/releases/latest) · [all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -116,7 +116,7 @@ scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
 docs/             the emulator compared with recordings of a real VTX
-tests/            offline core tests (pytest, 531 of them)
+tests/            offline core tests (pytest, 533 of them)
 ```
 
 ---
@@ -176,16 +176,18 @@ It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
 - **Output:** backend (`pluto` / `hackrf` / `soapy` for other SDRs), the Pluto URI
   and **Firmware** profile (see below), the HackRF serial and **RF amplifier** switch,
   the SoapySDR device, and the "Probe Pluto" / "Probe HackRF" and "List SDRs" buttons.
-  **Only the selected backend's settings can be edited**: with `hackrf` the Pluto
-  URI, firmware profile and AD9363/AD9361 range are locked, the sample rate stops at
-  20 MSPS, the power slider at −47 dB (−61 with the amplifier) and the carrier goes
-  on to 7250 MHz; with `pluto` the HackRF fields are locked and the usual 61.44 MSPS,
-  −89 dB and 6000 MHz apply.
-- **Frequency:** band/channel or a manually entered carrier.
-- **Signal:** standard, pattern (preview in color) or
-  [an image or a video file](#image-or-video-instead-of-the-pattern), sample rate, deviation,
-  [AC coupling, sound subcarrier, inverted video, pre-emphasis](#transmitter-effects).
-- **File output** (backend `file` only): length, noise, carrier offset and drift —
+  **Only the selected backend's settings are shown**: with `hackrf` the power slider stops at
+  −47 dB (−61 with the amplifier) and the carrier goes on to 7250 MHz; with `pluto` it is
+  −89 dB and 6000 MHz.
+- **Frequency:** band/channel or a manually entered carrier, from 900 MHz up (the lowest
+  channel of `bands.yaml`). A digital link has only
+  [the channels DJI publishes](#a-digital-link-like-djis).
+- **Signal:** the link (analog video or DJI-like), standard, pattern (preview in color) or
+  [an image or a video file](#image-or-video-instead-of-the-pattern), sound subcarrier.
+  **Only what a working transmitter really varies**: the deviation is always 7 MHz, checked on
+  a real detector, and the board gets the sample rate the signal needs, 20 MSPS as a rule.
+  The rest is for the command line and [scenarios](#transmitter-effects).
+- **File output** (backend `file` only): sample rate, length, noise, carrier offset and drift —
   see [Files for weak-signal tests](#files-for-weak-signal-tests).
 - **Power:** slider, 0 dB = maximum, **changes at runtime** while transmitting.
 - **Mode:** manual carrier or a ready-made scenario; Start/Stop; event log with a
@@ -194,14 +196,14 @@ It opens right away with a working profile (color_bars, 20 MSPS, PAL50, backend
 - **Language:** a selector in the **Output** panel switches the interface between
   English and Ukrainian.
 
-Here an image goes into a file as PAL625, with AC coupling, sound, noise and a carrier
+Here an image goes into a file as PAL625, with sound, noise and a carrier
 offset:
 
-![An image written to a file with transmitter effects and noise](docs/screenshot-file.png)
+![An image written to a file with sound and noise](docs/screenshot-file.png)
 
 **The window reopens where you left it.** Every setting — backend, URI, HackRF serial
-and amplifier, band and channel, carrier, standard, pattern, image or video file, sample rate, deviation,
-transmitter effects, file output, power, firmware profile, mode and language — is saved when you close the window and when you press Start, and
+and amplifier, band and channel, carrier, standard, pattern, image or video file, sound,
+link with its width and channel, file output, power, firmware profile, mode and language — is saved when you close the window and when you press Start, and
 restored on the next launch. The event log is not kept: yesterday's log in a fresh
 window reads as if it belonged to this session. A saved value that no longer exists
 (a renamed pattern, a band removed from `bands.yaml`) is quietly dropped and the
@@ -277,7 +279,7 @@ blanking and black.
 **Color patterns (realistic FPV):** `color_bars` (75%), `color_bars100` — with a
 4.43 MHz subcarrier (PAL) / 3.58 MHz (NTSC), burst and chroma modulation. Below
 `fs = 2.2 × subcarrier` (~9.8 MSPS for PAL) the subcarrier aliases and the call is
-refused; **13–15 MSPS is the recommendation**, and the GUI opens at 20.
+refused; **13–15 MSPS is the recommendation**, and the GUI sends at 20 or more.
 
 Two properties of the color signal of PAL50 and NTSC60, as an independent decoder sees it:
 
@@ -289,7 +291,7 @@ Two properties of the color signal of PAL50 and NTSC60, as an independent decode
 - **The chroma is paler than the standard:** 71 % of the nominal saturation in PAL50 and
   67 % in NTSC60.
 
-Where the exact color matters, use `PAL625` or `NTSC525`.
+The GUI sends NTSC60 to a Pluto at 27 MSPS, twice 13.5, for this reason. Where the exact color matters, use `PAL625` or `NTSC525`.
 
 ---
 
@@ -297,14 +299,16 @@ Where the exact color matters, use `PAL625` or `NTSC525`.
 
 By default the video reaches the modulator exactly as generated. A real transmitter is
 not that clean, and a detector that only ever saw the ideal signal is not tested
-against it. Each effect is an option and is **off by default**.
+against it. Each effect is an option and is **off by default**. The GUI has only the sound:
+the others make a signal that few transmitters send and many receivers do not take, a test
+for the command line or a scenario.
 
 | Effect | YAML (`signal:`) | CLI | GUI |
 |---|---|---|---|
-| AC coupling, time constant in ms (0 = off) | `ac_tau_ms: 13` | `--ac-tau-ms 13` | **AC coupling** |
+| AC coupling, time constant in ms (0 = off) | `ac_tau_ms: 13` | `--ac-tau-ms 13` | — |
 | Sound subcarrier, MHz: 6.0, 6.5 or both (0 = off) | `sound_mhz: 6.5` or `[6.0, 6.5]` | `--sound-mhz 6.5` or `6.0,6.5` | **Sound** |
-| Inverted video | `inverted: true` | `--inverted` | **Inverted video** |
-| CCIR 405 pre-emphasis | `preemphasis: true` | `--preemphasis` | **CCIR 405 pre-emphasis** |
+| Inverted video | `inverted: true` | `--inverted` | — |
+| CCIR 405 pre-emphasis | `preemphasis: true` | `--preemphasis` | — |
 
 **AC coupling.** The transmitter's input capacitor holds the average level, so the long
 pulses of the vertical sync push the baseline up and it creeps back with this time
@@ -403,13 +407,13 @@ no DroneID or Remote ID, and no real controller or goggles would take it. Off by
 
 ```bash
 python -m fpv_emulator.cli gen --link dji15 --sample-rate 27e6 --seconds 0.2 --out at_5780_test.sigmf-data
-python -m fpv_emulator.cli tx --backend pluto --freq-mhz 5780 --link dji30 --sample-rate 27e6
+python -m fpv_emulator.cli tx --backend pluto --freq-mhz 5789.5 --link dji30 --sample-rate 27e6
 ```
 
 A scenario: [config/scenarios/static_dji15.yaml](config/scenarios/static_dji15.yaml), on
-5780 MHz. A scenario takes its carrier from its file, so in the GUI the channel fields are
+5768.5 MHz. A scenario takes its carrier from its file, so in the GUI the channel fields are
 locked while one is chosen: for a link on a channel of your own, choose **Manual carrier
-(static)**, then the band, the channel and **Link**.
+(static)**, then **Link**, **Link width** and **DJI channel**.
 The numbers below were measured by the scanner this mode is made for, on public
 RFUAV recordings and one live drone heard at
 5738–5814 MHz. What nobody measured is **assumed** and marked so:
@@ -422,9 +426,16 @@ RFUAV recordings and one live drone heard at
 | On the air | measured 73–79 %; here 75 %: three 0.5 ms slots in every 2 ms, the fourth silent (**assumed**) | measured ≈ 20 % in bursts; here a 0.5 ms burst every 2.5 ms (**assumed**) |
 | Repeated symbol | one of the seven, every 0.5 ms, the whole width (the rest new each time); here the first of each slot (**which one: assumed**) | every 2.5, 5 and 7.5 ms; here the first of each burst (**assumed**) |
 | Subcarriers | QPSK (**assumed**) | QPSK (**assumed**) |
-| Channels | not modelled: any carrier you set | the same |
+| Channels, MHz | 5768.5 / 5804.5 / 5839.5; 5794.5 at 36 MHz | 5768.5 / 5789.5 / 5814.5; 5794.5 at 36.4 and 46 MHz |
 
-- **The width has to fit in 0.9 of the sample rate.** At 20 MSPS (a HackRF's maximum) and
+- **The channels are DJI's own**, from the specifications of the
+  [O3](https://www.dji.com/support/product/o3-air-unit) and
+  [O4](https://www.dji.com/my/support/product/o4-air-unit) Air Units; the GUI offers no others.
+  That widths up to 18 MHz are DJI's «10» and «20 MHz», and the wider ones «40» and «60 MHz»,
+  is **assumed**. The O4 also works at 5170–5250 MHz and has a racing mode, but DJI publishes
+  no channels for them. The command line and scenarios still take any carrier.
+- **The width has to fit in 0.9 of the sample rate.** The GUI picks the rate itself and offers
+  a HackRF only the widths it can send. At 20 MSPS (a HackRF's maximum) and
   27 MSPS that is 9.5, 10.9 and 18 MHz. 36 and 36.4 MHz need 40.4 MSPS or more, 46 MHz
   51.1 MSPS: a Pluto only, and the AD9361 TX filter ends at 40 MHz, so the edges of 46 MHz go
   out weaker (it warns). A width that does not fit is refused with a message.
@@ -548,7 +559,7 @@ At **5.8 GHz the Pluto output is weaker** (the board is designed for ~up to 3.8 
 a wide signal there may be marginal. On the lower bands (1–3 GHz) the output is strong.
 
 A **HackRF One** is rated 1 MHz – 6 GHz and tunes on to 7250 MHz unofficially; the GUI's
-«HW range» is then fixed to `hackrf`. See [HackRF One](#hackrf-one-hackrf).
+«HW range» is then not shown. See [HackRF One](#hackrf-one-hackrf).
 
 ---
 
@@ -676,7 +687,7 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-531 offline tests, no hardware required; ten of them need an external decoder (below) and
+533 offline tests, no hardware required; ten of them need an external decoder (below) and
 ten need ffmpeg, and they are skipped without it. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and

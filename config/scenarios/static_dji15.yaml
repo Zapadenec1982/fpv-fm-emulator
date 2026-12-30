@@ -1,4 +1,4 @@
-name: "Static DJI-like link 5780 MHz"
+name: "Static DJI-like link 5768.5 MHz"
 type: static
 
 signal:
@@ -11,5 +11,5 @@ signal:
   gain_db: -10
 
 static:
-  freq_mhz: 5780        # where the live drone was heard: 5738-5814 MHz
+  freq_mhz: 5768.5      # channel 1 of the O3 at 10 and 20 MHz; the others: 5804.5, 5839.5
   hold_s: 0             # 0 = hold until stopped (Ctrl+C)

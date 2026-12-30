@@ -15,6 +15,26 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.14.0 — 2026-12-30
+
+### Changed
+- **GUI: only settings a real signal has.** «Deviation», «AC coupling», «Inverted video»,
+  «CCIR 405 pre-emphasis» and «Color burst» are gone: they could be set so that no detector
+  takes the signal for video. The deviation is always 7 MHz, as the GUI opened with, and what
+  an older version saved for these fields is ignored. The command line and scenarios keep
+  them all.
+- **GUI: the sample rate is chosen by the signal.** 20 MSPS as before; on a Pluto 25 (PAL) or
+  27 MSPS (NTSC) with sound, which does not fit in 20, 27 for NTSC60, whose colours were off
+  at 20, and up to 61.44 for the wide digital links. A file keeps the field, under «File output».
+  The rates above 20 MSPS were not tried on a board.
+- **GUI: a digital link goes out only on DJI's own channels**, from its specifications: 5768.5,
+  5804.5, 5839.5 MHz (O3), 5768.5, 5789.5, 5814.5 MHz (O4), 5794.5 MHz for the wide ones. A
+  HackRF is offered only the widths that fit in its 20 MSPS.
+- **GUI: a field that does not apply is not shown**, instead of greyed out: the settings of
+  the other backends, the video settings of a digital link. «HW range» moved to «Output». The
+  lowest carrier is 900 MHz, the lowest channel of `bands.yaml`.
+- The scenario `static_dji15` moved from 5780 to 5768.5 MHz, channel 1 of the O3.
+
 ## 0.13.2 — 2026-12-30
 
 ### Fixed

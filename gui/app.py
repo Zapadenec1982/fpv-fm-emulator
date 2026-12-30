@@ -20,7 +20,8 @@ from fpv_emulator.backends import PLUTO_BUFFER_MIB_RANGE, DeviceDetail, TxConfig
 from fpv_emulator.bands import load_band_table
 from fpv_emulator.config import list_scenarios, load_scenario
 from fpv_emulator.firmware import AUTO, PROFILE_KEYS, profile_label
-from fpv_emulator.digital import FM, LINK_NAMES, LINKS, check_link, link_label
+from fpv_emulator.digital import (
+    FM, LINK_NAMES, LINKS, MAX_WIDTH_OF_FS, check_link, link_channels_mhz, link_label)
 from fpv_emulator.fm import occupied_bandwidth_hz
 from fpv_emulator.signal_gen import (
     MAX_TX_RF_BANDWIDTH_HZ,
@@ -34,7 +35,6 @@ from fpv_emulator.scenarios import ScenarioRunner, SignalParams
 from fpv_emulator.video import (
     STANDARDS,
     get_standard,
-    is_color_pattern,
     list_all_patterns,
     render_pattern_image,
 )
@@ -149,12 +149,11 @@ def _as_bool(value) -> bool:
 _STATE_TYPES = {
     "backend": str, "uri": str, "device": str, "file": str,
     "serial": str, "amp": _as_bool,
-    "band": str, "channel": str, "firmware": str, "hw": str,
+    "band": str, "channel": str, "link_channel": float, "firmware": str, "hw": str,
     "standard": str, "pattern": str, "mode": str, "media": str,
-    "freq": float, "fs": float, "dev": float, "ac_tau": float,
-    "inverted": _as_bool, "preemphasis": _as_bool, "sound": str,
+    "freq": float, "fs": float, "sound": str,
     "noise": _as_bool, "cnr": float, "cfo": float, "drift": float, "seconds": float,
-    "gain": int, "burst": _as_bool, "verbose": _as_bool, "pluto_buffer": int,
+    "gain": int, "verbose": _as_bool, "pluto_buffer": int,
     "link": str, "link_width": float,
 }
 
@@ -167,8 +166,8 @@ class _SettingsColumn(QtWidgets.QScrollArea):
     squeezed until they are cut off. Both follow the content here.
 
     The mouse wheel only scrolls it. Qt hands the wheel to the box under the pointer, so
-    scrolling past «Deviation» took it from 7 to 0.1 MHz, and the carrier went out with
-    next to no video on it.
+    scrolling past the deviation, when it was a setting, took it from 7 to 0.1 MHz, and
+    the carrier went out with next to no video on it.
     """
 
     def __init__(self, inner: QtWidgets.QWidget):
@@ -321,7 +320,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # backend
         gb_be = QtWidgets.QGroupBox(t("Output"))
-        f = QtWidgets.QFormLayout(gb_be)
+        f = self._form_out = QtWidgets.QFormLayout(gb_be)
         self.cb_backend = QtWidgets.QComboBox()
         self.cb_backend.addItems(["pluto", "hackrf", "soapy", "null", "file"])
         self.cb_backend.currentTextChanged.connect(self._on_backend_changed)
@@ -361,6 +360,9 @@ class MainWindow(QtWidgets.QMainWindow):
               "is 0.2 s at 20 MSPS. Images and test patterns need little of it. A board "
               "without room for more says so at Start — a LibreSDR on Tezuka took up to "
               "63 MiB."))
+        self.cb_hw = QtWidgets.QComboBox()
+        self.cb_hw.addItems(["hacked", "stock", "hackrf"])
+        self.cb_hw.currentIndexChanged.connect(self._update_readouts)
         self.cb_lang = QtWidgets.QComboBox()
         for code, label in LANGUAGES.items():
             self.cb_lang.addItem(label, code)
@@ -376,6 +378,7 @@ class MainWindow(QtWidgets.QMainWindow):
         f.addRow(t("HackRF:"), self.chk_amp)
         f.addRow(t("SDR (soapy):"), self.ed_device)
         f.addRow(t("File (file):"), self.ed_file)
+        f.addRow(t("HW range:"), self.cb_hw)
         f.addRow(t("Language:"), self.cb_lang)
         hb_probe = QtWidgets.QHBoxLayout()
         self.btn_probe = QtWidgets.QPushButton(t("Probe Pluto"))
@@ -389,7 +392,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # frequency
         gb_fr = QtWidgets.QGroupBox(t("Frequency"))
-        f = QtWidgets.QFormLayout(gb_fr)
+        f = self._form_freq = QtWidgets.QFormLayout(gb_fr)
         self.cb_band = QtWidgets.QComboBox()
         self.cb_band.addItem(t("— all —"), None)
         for b in self.bands.list_bands():
@@ -399,27 +402,30 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cb_channel = QtWidgets.QComboBox()
         self.cb_channel.currentIndexChanged.connect(self._on_channel_changed)
         self.sp_freq = QtWidgets.QDoubleSpinBox()
+        # From the lowest channel of bands.yaml: no video transmitter works below it. Up to
         # the widest any backend allows (HackRF, unofficially); _sync_backend_controls
         # narrows it. Narrower here would clamp a restored HackRF carrier before the
         # restored backend could widen the box again.
-        self.sp_freq.setRange(50.0, 7250.0)
+        self.sp_freq.setRange(min(c.freq_mhz for b in self.bands.list_bands()
+                                  for c in self.bands.channels_in_band(b)), 7250.0)
         self.sp_freq.setDecimals(1)
         self.sp_freq.setSuffix(" " + t("MHz"))
         # no setValue() here: _refresh_channels() -> _on_channel_changed() owns this
         # field, and _build_ui() preselects the default channel (R1).
-        self.cb_hw = QtWidgets.QComboBox()
-        self.cb_hw.addItems(["hacked", "stock", "hackrf"])
-        self.cb_hw.currentIndexChanged.connect(self._update_readouts)
+        self.cb_link_channel = QtWidgets.QComboBox()
+        self.cb_link_channel.setToolTip(
+            t("The channels DJI publishes for this link and width."))
+        self.cb_link_channel.currentIndexChanged.connect(self._update_readouts)
         self.sp_freq.valueChanged.connect(self._update_readouts)
         f.addRow(t("Band:"), self.cb_band)
         f.addRow(t("Channel:"), self.cb_channel)
         f.addRow(t("Carrier:"), self.sp_freq)
-        f.addRow(t("HW range:"), self.cb_hw)
+        f.addRow(t("DJI channel:"), self.cb_link_channel)
         col.addWidget(gb_fr)
 
         # signal
         self.gb_sig = gb_sig = QtWidgets.QGroupBox(t("Signal"))
-        f = QtWidgets.QFormLayout(gb_sig)
+        f = self._form_sig = QtWidgets.QFormLayout(gb_sig)
         self.cb_link = QtWidgets.QComboBox()
         for name in LINK_NAMES:
             self.cb_link.addItem(link_label(name), name)
@@ -430,8 +436,8 @@ class MainWindow(QtWidgets.QMainWindow):
               "or receiver would take it. What was measured and what is assumed: README."))
         self.cb_link_width = QtWidgets.QComboBox()
         self.cb_link_width.setToolTip(
-            t("Width of the digital link. It has to fit in 0.9 of the sample rate."))
-        self.cb_link_width.currentIndexChanged.connect(self._update_readouts)
+            t("Width of the digital link. The channels on offer depend on it."))
+        self.cb_link_width.currentIndexChanged.connect(self._on_link_width_changed)
         self.cb_link.currentIndexChanged.connect(self._on_link_changed)
         self.cb_std = QtWidgets.QComboBox()
         self.cb_std.addItems(list(STANDARDS.keys()))
@@ -454,34 +460,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_media.setText("…")
         self.btn_media.setToolTip(t("Choose an image or a video file"))
         self.btn_media.clicked.connect(self._choose_media)
-        media_row = QtWidgets.QHBoxLayout()
+        media_row = self._media_row = QtWidgets.QHBoxLayout()
         media_row.addWidget(self.ed_media)
         media_row.addWidget(self.btn_media)
         self._media_shown = ""
         self._noise_shown = False
-        self.sp_fs = QtWidgets.QDoubleSpinBox()
-        self.sp_fs.setRange(1.0, 61.44)
-        self.sp_fs.setDecimals(2)
-        self.sp_fs.setSuffix(" MSPS")
-        self.sp_fs.setValue(20.0)   # default for realistic FPV (color + wide bandwidth)
-        self.sp_fs.valueChanged.connect(self._update_readouts)
-        self.sp_dev = QtWidgets.QDoubleSpinBox()
-        self.sp_dev.setRange(0.1, 30.0)
-        self.sp_dev.setDecimals(2)
-        self.sp_dev.setSuffix(" " + t("MHz pp"))
-        self.sp_dev.setValue(7.0)
-        self.sp_dev.valueChanged.connect(self._update_readouts)
-        self.sp_ac = QtWidgets.QDoubleSpinBox()
-        self.sp_ac.setRange(0.0, 1000.0)
-        self.sp_ac.setDecimals(2)
-        self.sp_ac.setSuffix(" " + t("ms"))
-        self.sp_ac.setSpecialValueText(t("off"))   # shown at 0
-        self.sp_ac.setToolTip(
-            t("A real transmitter is AC coupled: after the vertical sync the baseline "
-              "shifts and creeps back with this time constant. 0 = off. About 13 ms "
-              "fits the one real transmitter measured. Smaller is a harsher test: at "
-              "0.3 ms the shift is as high as the sync pulse itself."))
-        self.sp_ac.valueChanged.connect(self._update_readouts)
         self.cb_sound = QtWidgets.QComboBox()
         self.cb_sound.addItem(t("off"), "")
         for mhz in ("6.0", "6.5", "6.0,6.5"):       # as the CLI takes them
@@ -490,29 +473,13 @@ class MainWindow(QtWidgets.QMainWindow):
             t("FM sound subcarrier with a 1 kHz tone, at the level the RTC6705 "
               "transmitter chip gives it. It widens the signal to about 20 MHz."))
         self.cb_sound.currentIndexChanged.connect(self._update_readouts)
-        self.chk_inverted = QtWidgets.QCheckBox(t("Inverted video"))
-        self.chk_inverted.setToolTip(
-            t("The sync tip becomes the highest frequency instead of the lowest."))
-        self.chk_inverted.toggled.connect(self._update_readouts)
-        self.chk_preemphasis = QtWidgets.QCheckBox(t("CCIR 405 pre-emphasis"))
-        self.chk_preemphasis.setToolTip(
-            t("Detail gains about 3 dB and large areas lose 10 to 11 dB of deviation. "
-              "The receiver has to undo it."))
-        self.chk_preemphasis.toggled.connect(self._update_readouts)
-        self.chk_burst = QtWidgets.QCheckBox(t("Color burst"))
         self.cb_std.currentIndexChanged.connect(self._update_readouts)
         f.addRow(t("Link:"), self.cb_link)
         f.addRow(t("Link width:"), self.cb_link_width)
         f.addRow(t("Standard:"), self.cb_std)
         f.addRow(t("Pattern:"), self.cb_pattern)
         f.addRow(t("Image/video:"), media_row)
-        f.addRow(t("Sample rate:"), self.sp_fs)
-        f.addRow(t("Deviation:"), self.sp_dev)
-        f.addRow(t("AC coupling:"), self.sp_ac)
         f.addRow(t("Sound:"), self.cb_sound)
-        f.addRow(self.chk_inverted)
-        f.addRow(self.chk_preemphasis)
-        f.addRow(self.chk_burst)
         col.addWidget(gb_sig)
 
         # what happens to the signal on its way into a file (backend=file only)
@@ -531,6 +498,10 @@ class MainWindow(QtWidgets.QMainWindow):
             box.valueChanged.connect(self._update_readouts)
             return box
 
+        self.sp_fs = spin(13.5, 61.44, 2, "MSPS", 1.0, value=20.0)
+        self.sp_fs.setToolTip(
+            t("Sample rate of the file: what the program that reads it expects. A board "
+              "gets its rate by itself, from what the signal needs."))
         self.sp_seconds = spin(0.0, 600.0, 2, t("s"), 1.0, t("one frame"))
         self.chk_noise = QtWidgets.QCheckBox(t("Noise, CNR:"))
         self.chk_noise.toggled.connect(self._update_readouts)
@@ -541,6 +512,7 @@ class MainWindow(QtWidgets.QMainWindow):
               "or on the command line."))
         self.sp_cfo = spin(-10000.0, 10000.0, 1, t("kHz"), 10.0)
         self.sp_drift = spin(-10000.0, 10000.0, 2, t("kHz/s"), 1.0)
+        f.addRow(t("Sample rate:"), self.sp_fs)
         f.addRow(t("Length:"), self.sp_seconds)
         f.addRow(self.chk_noise, self.sp_cnr)
         f.addRow(t("Carrier offset:"), self.sp_cfo)
@@ -636,21 +608,17 @@ class MainWindow(QtWidgets.QMainWindow):
             "hw": self.cb_hw.currentText(),
             "link": self.cb_link.currentData(),
             "link_width": self.cb_link_width.currentData() or 0.0,
+            "link_channel": self.cb_link_channel.currentData() or 0.0,
             "standard": self.cb_std.currentText(),
             "pattern": self.cb_pattern.currentText(),
             "media": self.ed_media.text().strip(),
             "fs": self.sp_fs.value(),
-            "dev": self.sp_dev.value(),
-            "ac_tau": self.sp_ac.value(),
-            "inverted": self.chk_inverted.isChecked(),
-            "preemphasis": self.chk_preemphasis.isChecked(),
             "sound": self.cb_sound.currentData(),
             "noise": self.chk_noise.isChecked(),
             "cnr": self.sp_cnr.value(),
             "cfo": self.sp_cfo.value(),
             "drift": self.sp_drift.value(),
             "seconds": self.sp_seconds.value(),
-            "burst": self.chk_burst.isChecked(),
             "verbose": self.chk_verbose.isChecked(),
             "gain": self.sl_gain.value(),
             "mode": self.cb_mode.currentData() or "",
@@ -710,7 +678,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cb_link.blockSignals(True)
             self.cb_link.setCurrentIndex(i_link)
             self.cb_link.blockSignals(False)
-        self._fill_link_widths(state.get("link_width"))
+        self._fill_link_widths(state.get("link_width"), state.get("link_channel"))
         i_fw = self.cb_fw.findData(state.get("firmware"))
         if i_fw >= 0:
             self.cb_fw.blockSignals(True)
@@ -741,8 +709,6 @@ class MainWindow(QtWidgets.QMainWindow):
 
         for spin, value in ((self.sp_freq, state.get("freq")),
                             (self.sp_fs, state.get("fs")),
-                            (self.sp_dev, state.get("dev")),
-                            (self.sp_ac, state.get("ac_tau")),
                             (self.sp_cnr, state.get("cnr")),
                             (self.sp_cfo, state.get("cfo")),
                             (self.sp_drift, state.get("drift")),
@@ -752,10 +718,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 spin.setValue(float(value))
                 spin.blockSignals(False)
 
-        self.chk_burst.setChecked(bool(state.get("burst")))
         self.chk_noise.setChecked(bool(state.get("noise")))
-        self.chk_inverted.setChecked(bool(state.get("inverted")))
-        self.chk_preemphasis.setChecked(bool(state.get("preemphasis")))
         self.cb_sound.setCurrentIndex(max(0, self.cb_sound.findData(state.get("sound") or "")))
         self.chk_verbose.setChecked(bool(state.get("verbose")))
 
@@ -834,23 +797,70 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.preview.show_picture(first_picture(path))
             except (MediaError, OSError) as exc:
                 self._log(t("[WARN] {msg}", msg=exc))
-        self._sync_burst()
+        self._sync_pattern()
         self._update_readouts()
 
     def _link(self) -> str:
         return self.cb_link.currentData() or FM
 
-    def _fill_link_widths(self, keep=None) -> None:
-        """The widths of the chosen link; ``keep`` stays selected if it is one of them."""
+    def _fill_link_widths(self, keep=None, keep_channel=None) -> None:
+        """The widths of the chosen link that the backend can send; ``keep`` stays selected
+        if it is one of them."""
         link = self._link()
         keep = self.cb_link_width.currentData() if keep is None else keep
+        room = MAX_WIDTH_OF_FS * self._fs_ceiling_hz() / 1e6
         self.cb_link_width.blockSignals(True)
         self.cb_link_width.clear()
         for mhz in (LINKS[link].widths_mhz if link != FM else ()):
-            self.cb_link_width.addItem(f"{mhz:g} " + t("MHz"), mhz)
+            if mhz <= room:
+                self.cb_link_width.addItem(f"{mhz:g} " + t("MHz"), mhz)
         i = self.cb_link_width.findData(keep) if keep else -1
         self.cb_link_width.setCurrentIndex(max(0, i))
         self.cb_link_width.blockSignals(False)
+        self._fill_link_channels(keep_channel)
+
+    def _fill_link_channels(self, keep=None) -> None:
+        """The channels DJI gives the chosen link at the chosen width."""
+        width = self.cb_link_width.currentData()
+        keep = self.cb_link_channel.currentData() if keep is None else keep
+        self.cb_link_channel.blockSignals(True)
+        self.cb_link_channel.clear()
+        for n, mhz in enumerate(link_channels_mhz(self._link(), width) if width else (), 1):
+            self.cb_link_channel.addItem(f"{n}  ({mhz:g})", mhz)
+        i = self.cb_link_channel.findData(keep) if keep else -1
+        self.cb_link_channel.setCurrentIndex(max(0, i))
+        self.cb_link_channel.blockSignals(False)
+
+    def _on_link_width_changed(self, _index: int = 0):
+        self._fill_link_channels()
+        self._update_readouts()
+
+    def _carrier_mhz(self) -> float:
+        """The manual carrier: a channel of the digital link, or the one of the FM video."""
+        return self.cb_link_channel.currentData() or self.sp_freq.value()
+
+    def _fs_ceiling_hz(self) -> float:
+        from fpv_emulator.hackrf import FS_MAX_HZ
+        return FS_MAX_HZ if self.cb_backend.currentText() == "hackrf" else 61.44e6
+
+    def _sample_rate_hz(self) -> float:
+        """What the manual signal needs. Only a file has a rate to choose: its reader's."""
+        backend = self.cb_backend.currentText()
+        if backend == "file":
+            return self.sp_fs.value() * 1e6
+        # only a Pluto is known to take any rate up to its ceiling
+        roomy = backend in ("pluto", "null")
+        width = (self.cb_link_width.currentData() or 0.0) * 1e6
+        if width:
+            # room beside the band for the filters of the board, where there is any
+            share = 0.75 if roomy else MAX_WIDTH_OF_FS
+            return next(fs for fs in (20e6, 27e6, 54e6, 61.44e6) if width <= share * fs)
+        std = self.cb_std.currentText()
+        if roomy and (self.cb_sound.currentData() or std == "NTSC60"):
+            # The sound takes the signal past 20 MHz. Both rates hold a whole line, which
+            # NTSC60 needs for its colours; PAL625 at 27 would not fit in 16 MiB.
+            return 27e6 if std.startswith("NTSC") else 25e6
+        return SignalParams().sample_rate
 
     def _on_link_changed(self, _index: int = 0):
         """FM video or a digital link: the video settings mean nothing to the second."""
@@ -869,15 +879,6 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_pattern_changed(self, pattern: str):
         self.preview.show_pattern(pattern)
-        # never touch fs while transmitting: sp_fs is disabled, but setValue() would
-        # still work on it and the running signal would not follow
-        if (self.thread is None and is_color_pattern(pattern)
-                and self.sp_fs.value() < 18.0):
-            # realistic FPV: 4.43 MHz subcarrier + wide bandwidth -> fs 20 MSPS
-            self.sp_fs.setValue(20.0)
-            self._log(t("[info] Color pattern — fs raised to 20 MSPS "
-                        "(subcarrier + wide bandwidth)."))
-        self._sync_burst()
         self._update_readouts()   # bandwidth depends on the pattern (color is wider)
 
     def _on_mode_changed(self, _index: int = 0):
@@ -885,20 +886,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._set_running(self.thread is not None)
         self._update_readouts()
 
-    def _sync_burst(self):
-        """«Color burst» is meaningless for color patterns — they always carry it."""
-        media = bool(self.ed_media.text().strip())      # shown in colour, pattern or not
-        color = media or is_color_pattern(self.cb_pattern.currentText())
-        manual = (self.thread is None and self.cb_mode.currentData() is None
-                  and self._link() == FM)
-        self.chk_burst.setEnabled(manual and not color)
-        if media:
-            self.cb_pattern.setEnabled(False)
-        elif manual:
-            self.cb_pattern.setEnabled(True)
-        self.chk_burst.setToolTip(
-            t("Color patterns always transmit the burst and the chroma subcarrier — "
-              "this switch only affects black-and-white patterns.") if color else "")
+    def _sync_pattern(self):
+        """The pattern is shown unless a file is, and only the FM video shows either."""
+        self.cb_pattern.setEnabled(
+            self.thread is None and self.cb_mode.currentData() is None
+            and self._link() == FM and not self.ed_media.text().strip())
 
     def _current_signal(self) -> dict:
         digital = self._link() != FM
@@ -907,19 +899,17 @@ class MainWindow(QtWidgets.QMainWindow):
             "link_width_mhz": self.cb_link_width.currentData() if digital else None,
             "standard": self.cb_std.currentText(),
             "pattern": self.cb_pattern.currentText(),
-            "sample_rate": self.sp_fs.value() * 1e6,
-            "deviation_pp_hz": self.sp_dev.value() * 1e6,
+            "sample_rate": self._sample_rate_hz(),
+            "deviation_pp_hz": SignalParams().deviation_pp_hz,
             "gain_db": float(self.sl_gain.value()),
-            "color_burst": self.chk_burst.isChecked(),
             "media": None if digital else (self.ed_media.text().strip() or None),
             **self._current_vtx().to_dict(),
         }
 
     def _current_vtx(self) -> VtxEffects:
-        return VtxEffects(ac_tau_ms=self.sp_ac.value(),
-                          inverted=self.chk_inverted.isChecked(),
-                          preemphasis=self.chk_preemphasis.isChecked(),
-                          sound_mhz=parse_sound(self.cb_sound.currentData()))
+        """The sound is all a working transmitter lets one choose. The other effects are
+        tests of a decoder: a scenario or the command line switches them on."""
+        return VtxEffects(sound_mhz=parse_sound(self.cb_sound.currentData()))
 
     def _current_file(self) -> dict:
         """The «File output» group as a scenario's file: block."""
@@ -1039,10 +1029,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if scen is None:
             std_name = self.cb_std.currentText()
             pattern = self.cb_pattern.currentText()
-            fs = self.sp_fs.value() * 1e6
-            dev = self.sp_dev.value() * 1e6
+            fs = sig["sample_rate"]
+            dev = sig["deviation_pp_hz"]
             vtx = self._current_vtx()
-            freq = self.sp_freq.value() * 1e6
+            freq = self._carrier_mhz() * 1e6
             alias_patterns = [pattern]
             if media:
                 alias_patterns = [WIDEST_PATTERN]
@@ -1057,8 +1047,8 @@ class MainWindow(QtWidgets.QMainWindow):
             vtx = view["vtx"]
             offsets = view["offsets_hz"]
             chan = view["channel"]
-            # a scenario without a resolvable frequency still opens the sink on sp_freq
-            freq = view["freq_hz"] if view["freq_hz"] else self.sp_freq.value() * 1e6
+            # a scenario without a resolvable frequency still opens the sink on the manual one
+            freq = view["freq_hz"] or self._carrier_mhz() * 1e6
             head.append(t("Scenario «{name}» — values below come from the scenario file.",
                           name=t(str(scen.get("name", "")))))
         try:
@@ -1079,7 +1069,7 @@ class MainWindow(QtWidgets.QMainWindow):
         max_offset += file_opt.max_offset_hz(file_opt.seconds or std.loop_period_s)
         if offsets:
             bw += max(offsets) - min(offsets)   # multi-drone span, as in signal_gen
-        ok, warn = self.bands.check_reachable(freq, self.cb_hw.currentText())
+        ok, warn = self._check_reachable(freq)
         aliases = any(self._alias_check(p, std, fs, dev, max_offset, vtx)[0]
                       for p in alias_patterns)
         alias = ("  " + t("⚠ ALIASING (raise fs)")) if aliases else ""
@@ -1105,12 +1095,21 @@ class MainWindow(QtWidgets.QMainWindow):
         ]
         lines += vtx.describe()
         lines += file_opt.describe(fs, self.ed_file.text())
-        if bw > fs:
+        if bw > fs and scen is None and self.cb_backend.currentText() != "file":
+            lines.append(t("⚠ A little wider than this device can send: the very edges "
+                           "are cut off."))
+        elif bw > fs:
             lines.append(t("⚠ Occupied bandwidth is wider than the sample rate — "
                            "raise fs or lower the deviation."))
         if not ok:
             lines.append(f"⚠ {warn}")
         self.lbl_read.setText("\n".join(lines))
+
+    def _check_reachable(self, freq_hz: float):
+        """(ok, warning): only a Pluto and a HackRF have a range that is known here."""
+        if self.cb_backend.currentText() not in ("pluto", "hackrf"):
+            return True, None
+        return self.bands.check_reachable(freq_hz, self.cb_hw.currentText())
 
     def _link_readout(self, scen: dict | None, sig: dict) -> None:
         """The readout for a digital link: no frame, no deviation, no line rate."""
@@ -1122,7 +1121,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                                scen.get(str(scen.get("type", "static"))) or {})
         else:
             ref = None
-        freq = ref[1] if ref else self.sp_freq.value() * 1e6
+        freq = ref[1] if ref else self._carrier_mhz() * 1e6
         lines.append(t("Carrier:     {mhz} MHz", mhz=f"{freq / 1e6:.1f}"))
         try:
             sp = SignalParams.from_dict(sig)
@@ -1143,7 +1142,7 @@ class MainWindow(QtWidgets.QMainWindow):
         file_opt = self._file_options(scen)
         if sp is not None:
             lines += file_opt.describe(sp.sample_rate, self.ed_file.text())
-        ok, warn = self.bands.check_reachable(freq, self.cb_hw.currentText())
+        ok, warn = self._check_reachable(freq)
         if not ok:
             lines.append(f"⚠ {warn}")
         self.lbl_read.setText("\n".join(lines))
@@ -1155,7 +1154,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 "name": "GUI-static",
                 "type": "static",
                 "signal": self._current_signal(),
-                "static": {"freq_mhz": self.sp_freq.value(), "hold_s": 0},
+                "static": {"freq_mhz": self._carrier_mhz(), "hold_s": 0},
             }
             # only for a file: left in for a board, they would draw a warning about
             # settings that are not even on the screen
@@ -1174,7 +1173,8 @@ class MainWindow(QtWidgets.QMainWindow):
         a wider split would have come back attenuated and been read as "spreading
         them out does not help".
         """
-        sig = (scenario or {}).get("signal") or {}
+        scenario = scenario or self._build_scenario()
+        sig = scenario.get("signal") or {}
         sp = SignalParams.from_dict(sig)
         if sp.digital:
             width = sp.check_link()     # one that does not fit fs stops Start here
@@ -1184,19 +1184,17 @@ class MainWindow(QtWidgets.QMainWindow):
                                 width=f"{width / 1e6:g}",
                                 limit=f"{MAX_TX_RF_BANDWIDTH_HZ / 1e6:.0f}"))
             return min(width, MAX_TX_RF_BANDWIDTH_HZ)
-        dev = float(sig.get("deviation_pp_hz", self.sp_dev.value() * 1e6))
-        std = get_standard(str(sig.get("standard", self.cb_std.currentText())))
-        drones = ((scenario or {}).get("multi_drone") or {}).get("drones") or []
+        std = get_standard(sp.standard)
+        drones = (scenario.get("multi_drone") or {}).get("drones") or []
         offsets = [float(d.get("offset_mhz", 0.0)) * 1e6 for d in drones]
         pats = ([str(d.get("pattern", "")) for d in drones]
-                or [WIDEST_PATTERN if sig.get("media")
-                    else str(sig.get("pattern", self.cb_pattern.currentText()))])
-        vtx = self._current_vtx() if scenario is None else VtxEffects.from_dict(sig)
-        return required_rf_bandwidth_hz(dev, video_bandwidth_hz(pats, std, vtx), offsets, fs)
+                or [WIDEST_PATTERN if sp.media else sp.pattern])
+        return required_rf_bandwidth_hz(
+            sp.deviation_pp_hz, video_bandwidth_hz(pats, std, sp.vtx), offsets, fs)
 
     def _make_sink(self, fs: float, scenario: dict | None = None):
         kind = self.cb_backend.currentText()
-        cfg = TxConfig(fs=fs, freq_hz=self.sp_freq.value() * 1e6,
+        cfg = TxConfig(fs=fs, freq_hz=self._carrier_mhz() * 1e6,
                        gain_db=float(self.sl_gain.value()),
                        uri=self.ed_uri.text(), rf_bw_hz=self._rf_bw_for(scenario, fs),
                        device=self.ed_device.text(),
@@ -1224,30 +1222,28 @@ class MainWindow(QtWidgets.QMainWindow):
     _HACKRF_HW = "hackrf"
 
     def _sync_backend_controls(self) -> None:
-        """Enable only the settings the selected backend actually reads.
+        """Show only the settings the selected backend actually reads.
 
-        A Pluto's URI, firmware profile, AD9363/AD9361 range, 61.44 MSPS ceiling
-        and -89 dB attenuation mean nothing to a HackRF, and its serial, amplifier,
-        range, 20 MSPS ceiling and 0..-47/-61 dB scale mean nothing to a Pluto.
-        Left editable, a field the sink ignores reads as a setting that applied.
-        Everything here is also frozen while on air: the device is opened with
-        these values at Start.
+        A Pluto's URI, firmware profile, AD9363/AD9361 range and -89 dB attenuation mean
+        nothing to a HackRF, and its serial, amplifier and 0..-47/-61 dB scale mean
+        nothing to a Pluto. Everything here is also frozen while on air: the device is
+        opened with these values at Start.
         """
-        from fpv_emulator.hackrf import (AMP_GAIN_DB, FREQ_TUNE_MAX_HZ, FS_MAX_HZ,
-                                         TXVGA_MAX_DB)
+        from fpv_emulator.hackrf import AMP_GAIN_DB, FREQ_TUNE_MAX_HZ, TXVGA_MAX_DB
 
         name = self.cb_backend.currentText()
         idle = self.thread is None
         pluto, hackrf, soapy = (name == "pluto"), (name == "hackrf"), (name == "soapy")
 
-        self.ed_uri.setEnabled(pluto and idle)
-        self.cb_fw.setEnabled(pluto and idle)
-        self.sp_pluto_buf.setEnabled(pluto and idle)
-        self.ed_serial.setEnabled(hackrf and idle)
-        self.chk_amp.setEnabled(hackrf and idle)
-        self.ed_device.setEnabled(soapy and idle)
+        for box, used in ((self.ed_uri, pluto), (self.cb_fw, pluto),
+                          (self.sp_pluto_buf, pluto), (self.cb_hw, pluto),
+                          (self.ed_serial, hackrf), (self.chk_amp, hackrf),
+                          (self.ed_device, soapy), (self.ed_file, name == "file")):
+            self._form_out.setRowVisible(box, used)
+            box.setEnabled(used and idle)
+        self.btn_probe.setVisible(pluto or hackrf)
+        self.btn_devices.setVisible(soapy)
         self.btn_devices.setEnabled(soapy and idle)
-        # hidden rather than locked: four more rows that can never apply to a board
         self.gb_file.setVisible(name == "file")
         self.btn_probe.setText(t("Probe HackRF") if hackrf else t("Probe Pluto"))
 
@@ -1261,15 +1257,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cb_hw.setCurrentText(self._HACKRF_HW)
         elif self.cb_hw.currentText() == self._HACKRF_HW:
             self.cb_hw.setCurrentText(self._PLUTO_HW[0])
-        self.cb_hw.setEnabled(not hackrf)
-
-        # sample rate ceiling; Qt clamps a value above it
-        fs_max = FS_MAX_HZ / 1e6 if hackrf else 61.44
-        if self.sp_fs.maximum() != fs_max:
-            if self.sp_fs.value() > fs_max:
-                self._log(t("[info] HackRF: sample rate lowered to {max} MSPS — its maximum.",
-                            max=f"{fs_max:.0f}"))
-            self.sp_fs.setMaximum(fs_max)
 
         # carrier ceiling: a HackRF tunes on to 7250 MHz, unofficially — the
         # readout says so for anything above its rated 6 GHz
@@ -1294,6 +1281,7 @@ class MainWindow(QtWidgets.QMainWindow):
         soapy = (name == "soapy")
         hackrf = (name == "hackrf")
         self._sync_backend_controls()
+        self._fill_link_widths()    # a HackRF has no room for the wide ones
         self._update_readouts()     # the file options appear in it and disappear
         if name == "null":
             self._log(t("[WARN] backend = null — dry run, nothing goes on air."))
@@ -1351,8 +1339,8 @@ class MainWindow(QtWidgets.QMainWindow):
         would otherwise transmit the PREVIOUS frequency while the box shows the
         new one — indistinguishable, from the outside, from "it did not start".
         """
-        for box in (self.sp_freq, self.sp_fs, self.sp_dev, self.sp_ac,
-                    self.sp_seconds, self.sp_cnr, self.sp_cfo, self.sp_drift):
+        for box in (self.sp_freq, self.sp_fs, self.sp_seconds,
+                    self.sp_cnr, self.sp_cfo, self.sp_drift):
             box.interpretText()
 
     def _on_start(self):
@@ -1374,7 +1362,7 @@ class MainWindow(QtWidgets.QMainWindow):
             try:
                 scenario = self._build_scenario()
                 fs = float(scenario.get("signal", {}).get(
-                    "sample_rate", self.sp_fs.value() * 1e6))
+                    "sample_rate", SignalParams().sample_rate))
                 sink = self._make_sink(fs, scenario)
             except Exception as exc:  # noqa: BLE001
                 failure = exc
@@ -1448,7 +1436,7 @@ class MainWindow(QtWidgets.QMainWindow):
         for w in (self.cb_backend, self.cb_mode, self.cb_lang, self.btn_probe):
             w.setEnabled(not running)
         # a scenario takes its carrier from its file: a channel picked here went nowhere
-        for w in (self.sp_freq, self.cb_band, self.cb_channel):
+        for w in (self.sp_freq, self.cb_band, self.cb_channel, self.cb_link_channel):
             w.setEnabled(not running and not scenario_mode)
             w.setToolTip(t("The scenario file sets the carrier. Choose «Manual carrier "
                            "(static)» to send on a channel of your own; a digital link "
@@ -1457,21 +1445,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self._sync_backend_controls()
         # in scenario mode the YAML file owns the whole Signal group
         manual_signal = (not running) and (not scenario_mode)
-        for w in (self.cb_link, self.sp_fs):
-            w.setEnabled(manual_signal)
-        fm = self._link() == FM
-        self.cb_link_width.setEnabled(manual_signal and not fm)
-        # what only the FM video reads
-        for w in (self.cb_std, self.cb_pattern, self.sp_dev, self.sp_ac,
-                  self.cb_sound, self.chk_inverted, self.chk_preemphasis,
+        for w in (self.cb_link, self.cb_link_width, self.cb_std, self.cb_sound,
                   self.ed_media, self.btn_media):
-            w.setEnabled(manual_signal and fm)
+            w.setEnabled(manual_signal)
+        # what the chosen link does not read is not shown
+        fm = self._link() == FM
+        for row in (self.cb_std, self.cb_pattern, self._media_row, self.cb_sound):
+            self._form_sig.setRowVisible(row, fm)
+        self._form_sig.setRowVisible(self.cb_link_width, not fm)
+        for row in (self.cb_band, self.cb_channel, self.sp_freq):
+            self._form_freq.setRowVisible(row, fm)
+        self._form_freq.setRowVisible(self.cb_link_channel, not fm)
         self.gb_file.setEnabled(manual_signal)      # the scenario's file: block rules
         self.gb_sig.setToolTip(
             t("The scenario file sets the standard, pattern, sample rate and "
               "deviation. Choose «Manual carrier (static)» to set them by hand.")
             if scenario_mode else "")
-        self._sync_burst()
+        self._sync_pattern()
 
     def closeEvent(self, ev: QtGui.QCloseEvent):
         # Once, on the way in: a close that has to wait for the device comes back

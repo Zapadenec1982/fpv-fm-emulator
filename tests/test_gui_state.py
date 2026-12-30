@@ -62,7 +62,6 @@ def test_every_captured_field_survives_a_restart(qt_app, settings):
     w.cb_std.setCurrentText("NTSC60")
     w.cb_pattern.setCurrentText("smpte75")
     w.sp_fs.setValue(30.72)
-    w.sp_dev.setValue(4.5)
     w.sp_freq.setValue(1200.0)
     w.sl_gain.setValue(-30)
     w.cb_fw.setCurrentIndex(w.cb_fw.findData("tezuka"))
@@ -76,7 +75,6 @@ def test_every_captured_field_survives_a_restart(qt_app, settings):
     assert again.cb_std.currentText() == "NTSC60"
     assert again.cb_pattern.currentText() == "smpte75"
     assert again.sp_fs.value() == pytest.approx(30.72)
-    assert again.sp_dev.value() == pytest.approx(4.5)
     assert again.sp_freq.value() == pytest.approx(1200.0)
     assert again.sl_gain.value() == -30
     assert again.cb_fw.currentData() == "tezuka"
@@ -93,16 +91,6 @@ def test_the_log_is_not_persisted(qt_app, settings):
     assert "log" not in set(settings.childKeys())
     settings.endGroup()
     assert "last time" not in _window(settings).log.toPlainText()
-
-
-@pytest.mark.parametrize("checked", [True, False])
-def test_the_burst_checkbox_survives_both_ways(qt_app, settings, checked):
-    """The one field where a naive restore is always True: QSettings hands back
-    the string "false", and bool("false") is True."""
-    w = _window(settings)
-    w.chk_burst.setChecked(checked)
-    w._save_state()
-    assert _window(settings).chk_burst.isChecked() is checked
 
 
 def test_as_bool_reads_what_qsettings_writes():
@@ -153,7 +141,7 @@ def test_the_scenario_mode_is_restored_by_name(qt_app, settings):
     w._save_state()
     again = _window(settings)
     assert again.cb_mode.currentData() == name
-    assert not again.sp_fs.isEnabled(), "scenario mode must still own the Signal group"
+    assert not again.cb_std.isEnabled(), "scenario mode must still own the Signal group"
 
 
 # --------------------------- stale and broken state -------------------------
@@ -317,8 +305,10 @@ def test_a_hackrf_gets_none_of_the_pluto_settings(qt_app, settings):
     assert not w.ed_uri.isEnabled(), "URI is Pluto-only"
     assert not w.cb_fw.isEnabled(), "firmware profile is Pluto-only"
     assert not w.cb_hw.isEnabled() and w.cb_hw.currentText() == "hackrf"
+    for box in (w.ed_uri, w.cb_fw, w.sp_pluto_buf, w.cb_hw, w.ed_device, w.ed_file):
+        assert box.isHidden(), "a field the backend does not read is only in the way"
+    assert not w.ed_serial.isHidden() and not w.chk_amp.isHidden()
     assert not _hw_item_enabled(w, "hacked") and not _hw_item_enabled(w, "stock")
-    assert w.sp_fs.maximum() == pytest.approx(20.0)
     assert w.sl_gain.minimum() == -47
     assert not w.ed_device.isEnabled() and not w.btn_devices.isEnabled()
 
@@ -331,7 +321,6 @@ def test_a_pluto_gets_none_of_the_hackrf_settings(qt_app, settings):
     assert not w.ed_serial.isEnabled() and not w.chk_amp.isEnabled()
     assert w.cb_hw.isEnabled() and w.cb_hw.currentText() in ("hacked", "stock")
     assert not _hw_item_enabled(w, "hackrf")
-    assert w.sp_fs.maximum() == pytest.approx(61.44)
     assert w.sl_gain.minimum() == -89
 
 
@@ -345,12 +334,15 @@ def test_the_amplifier_extends_the_hackrf_power_scale(qt_app, settings):
     assert w.sl_gain.minimum() == -47 and w.sl_gain.value() == -47
 
 
-def test_a_pluto_rate_is_brought_into_the_hackrf_range(qt_app, settings):
+def test_a_hackrf_is_offered_only_the_links_it_can_send(qt_app, settings):
     w = _window(settings)
     w.cb_backend.setCurrentText("pluto")
-    w.sp_fs.setValue(30.72)
+    w.cb_link.setCurrentIndex(w.cb_link.findData("dji15"))
+    w.cb_link_width.setCurrentIndex(w.cb_link_width.findData(36.0))
+    assert w._current_signal()["sample_rate"] == 54e6
     w.cb_backend.setCurrentText("hackrf")
-    assert w.sp_fs.value() == pytest.approx(20.0)
+    assert [w.cb_link_width.itemData(i) for i in range(w.cb_link_width.count())] == [9.5, 18.0]
+    assert w._current_signal()["sample_rate"] == 20e6
 
 
 def test_a_restored_hackrf_comes_back_with_its_own_limits(qt_app, settings):
@@ -359,7 +351,7 @@ def test_a_restored_hackrf_comes_back_with_its_own_limits(qt_app, settings):
     w._save_state()
     again = _window(settings)
     assert again.cb_hw.currentText() == "hackrf" and not again.ed_uri.isEnabled()
-    assert again.sp_fs.maximum() == pytest.approx(20.0)
+    assert again._current_signal()["sample_rate"] == 20e6
 
 
 def test_nothing_backend_specific_can_be_changed_on_air(qt_app, settings):
@@ -390,51 +382,24 @@ def test_a_hackrf_carrier_reaches_7250_and_a_pluto_stops_at_6000(qt_app, setting
 
 
 # --------------------------- transmitter effects ----------------------------
-def test_ac_coupling_is_off_at_first_and_survives_a_restart(qt_app, settings):
-    w = _window(settings)
-    assert w._current_signal()["ac_tau_ms"] == 0.0
-    assert "AC coupling" not in w.lbl_read.text()
-    w.sp_ac.setValue(13.0)
-    assert w._current_signal()["ac_tau_ms"] == 13.0
-    assert "AC coupling: 13 ms" in w.lbl_read.text()
-    w._save_state()
-    assert _window(settings).sp_ac.value() == pytest.approx(13.0)
-
-
-def test_ac_coupling_is_locked_on_air_and_in_a_scenario(qt_app, settings):
-    """Both are cases where the running signal would not follow the field."""
-    w = _window(settings)
-    assert w.sp_ac.isEnabled()
-    w._set_running(True)
-    assert not w.sp_ac.isEnabled()
-    w._set_running(False)
-    w.cb_mode.setCurrentIndex(1)
-    assert not w.sp_ac.isEnabled()
-
-
-def test_the_other_effects_are_off_at_first_and_survive_a_restart(qt_app, settings):
+def test_the_sound_is_off_at_first_and_survives_a_restart(qt_app, settings):
     from fpv_emulator.vtx import VtxEffects
     w = _window(settings)
     assert VtxEffects.from_dict(w._current_signal()) == VtxEffects()
-    w.chk_inverted.setChecked(True)
-    w.chk_preemphasis.setChecked(True)
     w.cb_sound.setCurrentIndex(w.cb_sound.findData("6.0,6.5"))
-    want = VtxEffects(inverted=True, preemphasis=True, sound_mhz=(6.0, 6.5))
+    want = VtxEffects(sound_mhz=(6.0, 6.5))
     assert VtxEffects.from_dict(w._current_signal()) == want
-    for line in ("Inverted video", "CCIR 405", "6.0 + 6.5 MHz, -27.5 dBc"):
-        assert line in w.lbl_read.text()
+    assert "6.0 + 6.5 MHz, -27.5 dBc" in w.lbl_read.text()
     w._save_state()
     again = _window(settings)
     assert again._current_vtx() == want
     again._set_running(True)
-    for widget in (again.chk_inverted, again.chk_preemphasis, again.cb_sound):
-        assert not widget.isEnabled(), "the running signal would not follow it"
+    assert not again.cb_sound.isEnabled(), "the running signal would not follow it"
 
 
 def test_the_sound_carrier_is_inside_the_filter_the_board_gets(qt_app, settings):
     w = _window(settings)
     w.cb_pattern.setCurrentText("black")
-    w.sp_fs.setValue(40.0)
     narrow = w._rf_bw_for(w._build_scenario(), 40e6)
     w.cb_sound.setCurrentIndex(w.cb_sound.findData("6.5"))
     assert w._rf_bw_for(w._build_scenario(), 40e6) == pytest.approx(7e6 + 2 * 6.525e6)
@@ -537,7 +502,7 @@ def test_a_picture_file_replaces_the_pattern_and_survives_a_restart(qt_app, sett
     assert w._current_signal()["media"] == "/clips/flight.mp4"
     assert "flight.mp4" in w.lbl_read.text()
     assert "1.60" not in w.lbl_read.text(), "the buffer of a video is not one frame"
-    assert not w.cb_pattern.isEnabled() and not w.chk_burst.isEnabled()
+    assert not w.cb_pattern.isEnabled()
     w._save_state()
     again = _window(settings)
     assert again.ed_media.text() == "/clips/flight.mp4" and len(asked) == 2
@@ -563,7 +528,6 @@ def test_a_picture_file_that_is_gone_is_said_in_the_log(qt_app, settings):
 def test_the_filter_is_as_wide_as_a_colour_picture_needs(qt_app, settings):
     w = _window(settings)
     w.cb_pattern.setCurrentText("black")
-    w.sp_fs.setValue(40.0)
     narrow = w._rf_bw_for(w._build_scenario(), 40e6)
     w.ed_media.setText("flight.mp4")
     assert w._rf_bw_for(w._build_scenario(), 40e6) > narrow + 5e6
@@ -608,12 +572,15 @@ def test_a_transmit_error_is_logged_from_the_gui_thread(qt_app, settings):
 def test_a_digital_link_is_chosen_and_restored(qt_app, settings):
     w = _window(settings)
     assert w.cb_link.currentData() == "fm", "the shipped default moved"
-    assert not w.cb_link_width.isEnabled()
+    assert w.cb_link_width.isHidden() and w.cb_link_channel.isHidden()
     w.cb_link.setCurrentIndex(w.cb_link.findData("dji30"))
     w.cb_link_width.setCurrentIndex(w.cb_link_width.findData(18.0))
-    # what only the FM video reads is locked
-    assert not w.cb_pattern.isEnabled() and not w.sp_dev.isEnabled()
-    assert not w.ed_media.isEnabled() and not w.chk_burst.isEnabled()
+    w.cb_link_channel.setCurrentIndex(1)
+    # what only the FM video reads is out of the way
+    for box in (w.cb_std, w.cb_pattern, w.ed_media, w.btn_media, w.cb_sound,
+                w.cb_band, w.cb_channel, w.sp_freq):
+        assert box.isHidden()
+    assert w._build_scenario()["static"]["freq_mhz"] == 5789.5
     sig = w._build_scenario()["signal"]
     assert sig["link"] == "dji30" and sig["link_width_mhz"] == 18.0 and sig["media"] is None
     w._save_state()
@@ -621,7 +588,7 @@ def test_a_digital_link_is_chosen_and_restored(qt_app, settings):
     again = _window(settings)
     assert again.cb_link.currentData() == "dji30"
     assert again.cb_link_width.currentData() == 18.0
-    assert not again.cb_pattern.isEnabled()
+    assert again._carrier_mhz() == 5789.5
     again.cb_link.setCurrentIndex(again.cb_link.findData("fm"))
     assert again.cb_pattern.isEnabled() and again.cb_link_width.count() == 0
     assert "link_width_mhz" not in again._build_scenario()["signal"] or \
@@ -631,23 +598,76 @@ def test_a_digital_link_is_chosen_and_restored(qt_app, settings):
 def test_a_scenario_locks_the_channel_it_would_ignore(qt_app, settings):
     """A scenario sends on the carrier of its file; the channel fields went nowhere."""
     w = _window(settings)
-    fields = (w.sp_freq, w.cb_band, w.cb_channel)
+    fields = (w.sp_freq, w.cb_band, w.cb_channel, w.cb_link_channel)
     assert all(f.isEnabled() for f in fields)
     w.cb_mode.setCurrentIndex(1)
     assert not any(f.isEnabled() for f in fields)
     assert "Manual carrier" in w.sp_freq.toolTip()
     w.cb_mode.setCurrentIndex(0)
     assert all(f.isEnabled() for f in fields)
-    i = w.cb_link.findData("dji15")
-    w.cb_link.setCurrentIndex(i)
     w.cb_channel.setCurrentIndex(w.cb_channel.findData("R:R4"))
-    scen = w._build_scenario()
-    assert scen["signal"]["link"] == "dji15"
-    assert scen["static"]["freq_mhz"] == pytest.approx(5769.0), "a link on a channel of one's own"
+    assert w._build_scenario()["static"]["freq_mhz"] == pytest.approx(5769.0)
+
+
+@pytest.mark.parametrize("backend", ["pluto", "hackrf", "soapy", "null"])
+def test_every_manual_choice_is_a_signal_that_exists(qt_app, settings, backend):
+    """Whatever is picked, a detector has to be able to take it for what it is."""
+    from fpv_emulator.digital import check_link
+    from fpv_emulator.video import get_standard
+    w = _window(settings)
+    w.cb_backend.setCurrentText(backend)
+    for i in range(w.cb_std.count()):
+        w.cb_std.setCurrentIndex(i)
+        for j in range(w.cb_sound.count()):
+            w.cb_sound.setCurrentIndex(j)
+            sig = w._current_signal()
+            fs = sig["sample_rate"]
+            assert sig["deviation_pp_hz"] == 7e6 and 20e6 <= fs <= w._fs_ceiling_hz()
+            assert "ALIASING" not in w.lbl_read.text()
+            std = get_standard(sig["standard"])
+            assert std.loop_samples(fs) * 4 <= 16 * 2 ** 20, "over the default Pluto buffer"
+            top = 6.5 in sig["sound_mhz"]         # 20.05 MHz wide
+            assert ("cut off" in w.lbl_read.text()) == (top and fs == 20e6)
+    for link in ("dji15", "dji30"):
+        w.cb_link.setCurrentIndex(w.cb_link.findData(link))
+        assert w.cb_link_width.count() >= 2
+        for i in range(w.cb_link_width.count()):
+            w.cb_link_width.setCurrentIndex(i)
+            sig = w._current_signal()
+            _, width = check_link(link, sig["link_width_mhz"], sig["sample_rate"])
+            assert sig["sample_rate"] <= w._fs_ceiling_hz()
+            assert w.cb_link_channel.count() == (3 if width < 20e6 else 1)
+            for k in range(w.cb_link_channel.count()):
+                w.cb_link_channel.setCurrentIndex(k)
+                at = w._build_scenario()["static"]["freq_mhz"] * 1e6
+                assert 5725e6 <= at - width / 2 and at + width / 2 <= 5850e6
+
+
+def test_settings_that_are_gone_are_left_in_the_old_file(qt_app, settings):
+    """A 0.13 window could have saved a deviation no receiver takes for video."""
+    settings.beginGroup("state")
+    for key, value in (("dev", "0.1"), ("ac_tau", "1"), ("inverted", "true"),
+                       ("preemphasis", "true"), ("fs", "17"), ("freq", "5733")):
+        settings.setValue(key, value)
+    settings.endGroup()
+    w = _window(settings)
+    sig = w._current_signal()
+    assert sig["deviation_pp_hz"] == 7e6 and sig["sample_rate"] == 20e6
+    assert not sig["inverted"] and not sig["preemphasis"] and sig["ac_tau_ms"] == 0
+    assert w._build_scenario()["static"]["freq_mhz"] == pytest.approx(5733.0)
+
+
+def test_only_a_file_has_a_sample_rate_to_choose(qt_app, settings):
+    w = _window(settings)
+    w.cb_backend.setCurrentText("file")
+    w.sp_fs.setValue(30.72)
+    assert w._current_signal()["sample_rate"] == pytest.approx(30.72e6)
+    w.cb_backend.setCurrentText("pluto")
+    assert w.gb_file.isHidden() and w._current_signal()["sample_rate"] == 20e6
 
 
 def test_the_wheel_scrolls_the_settings_and_changes_none(qt_app, settings):
-    """Scrolling past «Deviation» took it to 0.1 MHz: a carrier with no video to detect."""
+    """Scrolling past the deviation once took it to 0.1 MHz: a carrier with no video."""
     QTest = pytest.importorskip("PySide6.QtTest").QTest
     if not hasattr(QTest, "wheelEvent"):
         pytest.skip("this PySide6 cannot turn the wheel the way a mouse does")
@@ -663,7 +683,7 @@ def test_the_wheel_scrolls_the_settings_and_changes_none(qt_app, settings):
         boxes = [b for kind in (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)
                  for b in column.widget().findChildren(kind)
                  if b.isEnabled() and b.isVisible()]
-        assert w.sp_dev in boxes and w.cb_channel in boxes
+        assert w.sp_freq in boxes and w.cb_channel in boxes
         for box in boxes:
             for step in (-120, 120):
                 column.ensureWidgetVisible(box)

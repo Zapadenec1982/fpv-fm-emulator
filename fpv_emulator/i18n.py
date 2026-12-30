@@ -122,7 +122,6 @@ CATALOG_UK: Dict[str, str] = {
     "Block '{stype}:' must be a non-empty mapping": "Блок '{stype}:' має бути непорожнім словником",
     "Carrier:     {mhz} MHz  ({ch})": "Несуча:      {mhz} МГц  ({ch})",
     "Channel name '{name}' is ambiguous — use a qualified name: {list}": "Ім'я каналу '{name}' неоднозначне — вкажіть його разом із бендом: {list}",
-    "Color patterns always transmit the burst and the chroma subcarrier — this switch only affects black-and-white patterns.": "Кольорові патерни завжди передають burst і піднесучу хроми — цей перемикач діє лише на чорно-білі патерни.",
     "Details were written to:": "Подробиці записано у:",
     "FPV emulator — startup error": "FPV-емулятор — помилка запуску",
     "Failed to deactivate the TX stream ({err}) — the device may still be radiating": "Не вдалося зупинити TX-потік ({err}) — пристрій може досі випромінювати",
@@ -184,9 +183,7 @@ CATALOG_UK: Dict[str, str] = {
     "Carrier:     {mhz} MHz": "Несуча:      {mhz} МГц",
     "Channel:": "Канал:",
     "Check the settings / up-converter.": "Перевірте налаштування/ап-конвертер.",
-    "Color burst": "Кольоровий burst",
     "Color patterns:  {items}   (requires fs >= ~13 MSPS)": "Кольорові патерни:  {items}   (потрібна fs >= ~13 MSPS)",
-    "Deviation:": "Девіація:",
     "PAL50 and NTSC60 are simplified progressive signals. PAL625 and NTSC525 are interlaced, with the exact timing of the broadcast standards; their buffer is 8 and 4 times longer.": "PAL50 і NTSC60 — спрощені прогресивні сигнали. PAL625 і NTSC525 — черезрядкові, з точними таймінгами мовних стандартів; їхній буфер у 8 і 4 рази довший.",
     "File output": "Запис у файл",
     "Length:": "Тривалість:",
@@ -215,7 +212,6 @@ CATALOG_UK: Dict[str, str] = {
     "carrier offset, Hz": "зсув несучої, Гц",
     "carrier drift, Hz per second": "дрейф несучої, Гц за секунду",
     "noise seed (default 1): the same seed repeats the same noise": "зерно шуму (типово 1): те саме зерно дає той самий шум",
-    "AC coupling:": "AC-звʼязок:",
     "off": "вимкнено",
     "Field '{field}' must be true or false, got '{value}'": "Поле '{field}' має бути true або false, отримано '{value}'",
     "The sound subcarrier (sound_mhz) must be 6.0, 6.5 or both, got {value}": "Звукова піднесуча (sound_mhz) має бути 6.0, 6.5 або обидві, отримано {value}",
@@ -244,12 +240,6 @@ CATALOG_UK: Dict[str, str] = {
     "Choose an image or a video file": "Вибрати файл зображення або відео",
     "Picture:     {file}": "Картинка:    {file}",
     "FM sound subcarrier with a 1 kHz tone, at the level the RTC6705 transmitter chip gives it. It widens the signal to about 20 MHz.": "ЧМ-піднесуча звуку з тоном 1 кГц, з рівнем, який дає мікросхема передавача RTC6705. Розширює сигнал приблизно до 20 МГц.",
-    "Inverted video": "Інвертоване відео",
-    "The sync tip becomes the highest frequency instead of the lowest.": "Вершина синхри стає найвищою частотою замість найнижчої.",
-    "CCIR 405 pre-emphasis": "Передспотворення CCIR 405",
-    "Detail gains about 3 dB and large areas lose 10 to 11 dB of deviation. The receiver has to undo it.": "Дрібні деталі отримують приблизно +3 дБ девіації, а великі ділянки втрачають 10–11 дБ. Приймач має це скасувати.",
-    "ms": "мс",
-    "A real transmitter is AC coupled: after the vertical sync the baseline shifts and creeps back with this time constant. 0 = off. About 13 ms fits the one real transmitter measured. Smaller is a harsher test: at 0.3 ms the shift is as high as the sync pulse itself.": "Справжній передавач має звʼязок по змінному струму: після кадрової синхри базова лінія зсувається й повертається з цією сталою часу. 0 = вимкнено. Близько 13 мс відповідає єдиному виміряному реальному передавачу. Менше значення — жорсткіша перевірка: за 0.3 мс зсув сягає висоти самого синхроімпульсу.",
     "AC coupling: {tau} ms": "AC-звʼязок: {tau} мс",
     "AC-coupled transmitter: time constant of the baseline drift after the vertical sync, ms; 0 = off (default). About 13 fits the one real transmitter measured": "передавач зі звʼязком по змінному струму: стала часу, з якою базова лінія повертається після кадрової синхри, мс; 0 = вимкнено (типово). Близько 13 відповідає єдиному виміряному реальному передавачу",
     "The AC coupling time constant must be 0 (off) or a positive number of milliseconds, got {value}": "Стала часу AC-звʼязку має бути 0 (вимкнено) або додатним числом мілісекунд, отримано {value}",
@@ -278,7 +268,6 @@ CATALOG_UK: Dict[str, str] = {
     "List test patterns": "Список тестових патернів",
     "Luma patterns (B/W): {items}": "Люма-патерни (ч/б): {items}",
     "MHz": "МГц",
-    "MHz pp": "МГц pp",
     "Manual carrier (static)": "Ручна несуча (static)",
     "Missing block '{stype}:' for a scenario of type '{stype}'": "Відсутній блок '{stype}:' для сценарію типу '{stype}'",
     "Mode": "Режим",
@@ -344,7 +333,6 @@ CATALOG_UK: Dict[str, str] = {
     "[STOP ] scenario '{name}'": "[STOP ] сценарій '{name}'",
     "[TUNE] {channel} @ {freq} MHz": "[TUNE] {channel} @ {freq} МГц",
     "[WARN] backend = null — dry run, nothing goes on air.": "[УВАГА] backend = null — сухий прогін, у ефір нічого не йде.",
-    "[info] Color pattern — fs raised to 20 MSPS (subcarrier + wide bandwidth).": "[info] Кольоровий патерн — fs піднято до 20 MSPS (піднесуча + широка смуга).",
     "[info] backend = soapy — set the device in the «SDR (soapy)» field (e.g. driver=hackrf|lime|uhd). «List SDRs» shows what is available.": "[info] backend = soapy — задай пристрій у полі «SDR (soapy)» (напр. driver=hackrf|lime|uhd). «Список SDR» покаже доступні.",
     "e.g. R1": "напр. R1",
     "file for backend=file": "файл для backend=file",
@@ -392,7 +380,6 @@ CATALOG_UK: Dict[str, str] = {
     "Downloading {url}": "Завантаження {url}",
     "[ERROR] {name}: sha256 {got} does not match the pinned {want} — this package was not extracted.": "[ПОМИЛКА] {name}: sha256 {got} не збігається із закріпленим {want} — цей пакет не розпаковано.",
     "Done. Check the board with: python -m fpv_emulator.cli probe --device hackrf": "Готово. Перевірте плату: python -m fpv_emulator.cli probe --device hackrf",
-    "[info] HackRF: sample rate lowered to {max} MSPS — its maximum.": "[info] HackRF: частоту дискретизації знижено до {max} MSPS — це його максимум.",
     "Power (TXVGA + RF amplifier)": "Потужність (TXVGA + RF-підсилювач)",
     "Power (TXVGA)": "Потужність (TXVGA)",
     "  Unofficially tunes up to {max} MHz, with little or no output power above the rating": "  Неофіційно перестроюється до {max} МГц, але вище номіналу потужності майже або зовсім немає",
@@ -407,7 +394,6 @@ CATALOG_UK: Dict[str, str] = {
     "Memory of the Pluto that holds a video; the board repeats what fits: 16 MiB is 0.2 s at 20 MSPS. Images and test patterns need little of it. A board without room for more says so at Start — a LibreSDR on Tezuka took up to 63 MiB.": "Памʼять Pluto, у якій лежить відео; плата повторює те, що влізло: 16 МіБ — це 0,2 с при 20 MSPS. Зображенням і тестовим таблицям її треба мало. Плата, якій бракує місця, скаже це на старті — LibreSDR на Tezuka брала до 63 МіБ.",
     "Pluto buffer:": "Буфер Pluto:",
     # digital link (digital.py)
-    "Static DJI-like link 5780 MHz": "Статичний лінк як у DJI, 5780 МГц",
     "Analog FM video": "Аналогове FM-відео",
     "DJI-like OFDM, 15 kHz (O3)": "OFDM як у DJI, 15 кГц (O3)",
     "DJI-like OFDM, 30 kHz (O4)": "OFDM як у DJI, 30 кГц (O4)",
@@ -463,14 +449,24 @@ CATALOG_UK: Dict[str, str] = {
         "DJI: крок піднесних, період символу, ширину, частку часу в ефірі й символ, що "
         "повторюється. Картинки в ньому немає, і справжній пульт чи приймач його не "
         "прийме. Що виміряно, а що припущено: README.",
-    "Width of the digital link. It has to fit in 0.9 of the sample rate.":
-        "Ширина цифрового лінку. Має вміщатися в 0,9 частоти дискретизації.",
     "Link:        {label}, {width} MHz, on the air {duty} % of the time":
         "Лінк:        {label}, {width} МГц, в ефірі {duty} % часу",
     "Symbol:      {us} µs, {sp} kHz apart; one repeats every {ms} ms":
         "Символ:      {us} мкс, крок {sp} кГц; один повторюється кожні {ms} мс",
     "⚠ Wider than the TX filter of the AD9361 ({limit} MHz): the edges go out weaker.":
         "⚠ Ширше за TX-фільтр AD9361 ({limit} МГц): краї вийдуть слабшими.",
+    "DJI channel:":
+        "Канал DJI:",
+    "The channels DJI publishes for this link and width.":
+        "Канали, які DJI публікує для цього лінку й ширини.",
+    "Width of the digital link. The channels on offer depend on it.":
+        "Ширина цифрового лінку. Від неї залежить перелік каналів.",
+    "Sample rate of the file: what the program that reads it expects. A board gets its rate by itself, from what the signal needs.":
+        "Частота дискретизації файлу: та, якої чекає програма, що його читатиме. Для плати її вибрано автоматично, за потребою сигналу.",
+    "⚠ A little wider than this device can send: the very edges are cut off.":
+        "⚠ Трохи ширше, ніж може передати цей пристрій: самі краї зрізано.",
+    "Static DJI-like link 5768.5 MHz":
+        "Статичний лінк як у DJI, 5768,5 МГц",
 }
 
 

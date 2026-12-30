@@ -68,6 +68,8 @@ class LinkProfile:
     on_slots: int           # slots sent at the start of every frame, the rest is silence
     ref_every_slot: bool    # the repeated symbol opens every slot, or only a burst
     widths_mhz: Tuple[float, ...]
+    narrow_channels_mhz: Tuple[float, ...]   # centres at DJI's 10 and 20 MHz
+    wide_channels_mhz: Tuple[float, ...]     # centres at DJI's 40 and 60 MHz
 
     @property
     def duty(self) -> float:
@@ -87,11 +89,19 @@ class LinkProfile:
         return self.slot_s if self.ref_every_slot else self.frame_s
 
 
+#: The channels are the «Channels Info» DJI publishes for the O3 Air Unit (FCC/SRRC/CE) and
+#: for the O4 Air Unit family (the same in every region), read on 2026-12-30:
+#: dji.com/support/product/o3-air-unit and dji.com/my/support/product/o4-air-unit. The O4
+#: also works at 5170-5250 MHz, and an Avata 2 at 2400-2483.5 MHz, but DJI gives no
+#: channels there, nor for its racing mode. That a measured width of up to 18 MHz is DJI's
+#: «10» or «20 MHz», and a wider one «40» or «60 MHz», is inferred.
 LINKS: Dict[str, LinkProfile] = {
     "dji15": LinkProfile("dji15", 15e3, 0.5e-3, 2.0e-3, 3,
-                         True, (9.5, 18.0, 36.0)),
+                         True, (9.5, 18.0, 36.0),
+                         (5768.5, 5804.5, 5839.5), (5794.5,)),
     "dji30": LinkProfile("dji30", 30e3, 0.25e-3, 2.5e-3, 2,
-                         False, (10.9, 18.0, 36.4, 46.0)),
+                         False, (10.9, 18.0, 36.4, 46.0),
+                         (5768.5, 5789.5, 5814.5), (5794.5,)),
 }
 
 #: What the "link" setting takes, the FM video first.
@@ -103,6 +113,14 @@ def link_label(name: str) -> str:
     return {FM: t("Analog FM video"),
             "dji15": t("DJI-like OFDM, 15 kHz (O3)"),
             "dji30": t("DJI-like OFDM, 30 kHz (O4)")}[name]
+
+
+def link_channels_mhz(link: str, width_mhz: float) -> Tuple[float, ...]:
+    """The centres DJI publishes for this link at this width, MHz; none for the FM video."""
+    if link not in LINKS:
+        return ()
+    prof = LINKS[link]
+    return prof.narrow_channels_mhz if width_mhz <= 20 else prof.wide_channels_mhz
 
 
 def check_link(link: str, width_mhz: Optional[float], fs: float) -> Tuple[LinkProfile, float]:
