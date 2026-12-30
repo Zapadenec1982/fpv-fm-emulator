@@ -165,6 +165,10 @@ class _SettingsColumn(QtWidgets.QScrollArea):
     QScrollArea's own size hint is capped at a few dozen text lines and its minimum
     ignores the content, so the window would open with controls hidden and could be
     squeezed until they are cut off. Both follow the content here.
+
+    The mouse wheel only scrolls it. Qt hands the wheel to the box under the pointer, so
+    scrolling past «Deviation» took it from 7 to 0.1 MHz, and the carrier went out with
+    next to no video on it.
     """
 
     def __init__(self, inner: QtWidgets.QWidget):
@@ -173,6 +177,16 @@ class _SettingsColumn(QtWidgets.QScrollArea):
         self.setWidgetResizable(True)
         self.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        for kind in (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox):
+            for box in inner.findChildren(kind):
+                box.installEventFilter(self)
+
+    def eventFilter(self, obj: QtCore.QObject, ev: QtCore.QEvent) -> bool:
+        if (ev.type() == QtCore.QEvent.Wheel
+                and isinstance(obj, (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox))):
+            ev.ignore()         # not taken here: Qt passes it on to the column
+            return True
+        return super().eventFilter(obj, ev)
 
     def sizeHint(self) -> QtCore.QSize:
         hint = self.widget().sizeHint()

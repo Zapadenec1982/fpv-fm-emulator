@@ -644,3 +644,38 @@ def test_a_scenario_locks_the_channel_it_would_ignore(qt_app, settings):
     scen = w._build_scenario()
     assert scen["signal"]["link"] == "dji15"
     assert scen["static"]["freq_mhz"] == pytest.approx(5769.0), "a link on a channel of one's own"
+
+
+def test_the_wheel_scrolls_the_settings_and_changes_none(qt_app, settings):
+    """Scrolling past «Deviation» took it to 0.1 MHz: a carrier with no video to detect."""
+    QTest = pytest.importorskip("PySide6.QtTest").QTest
+    if not hasattr(QTest, "wheelEvent"):
+        pytest.skip("this PySide6 cannot turn the wheel the way a mouse does")
+    w = _window(settings)
+    w.resize(900, 420)          # lower than the column, so there is something to scroll
+    w.show()
+    try:
+        qt_app.processEvents()
+        column = w.findChild(_SettingsColumn)
+        bar = column.verticalScrollBar()
+        assert bar.maximum() > 0
+        before = w._capture_state()
+        boxes = [b for kind in (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)
+                 for b in column.widget().findChildren(kind)
+                 if b.isEnabled() and b.isVisible()]
+        assert w.sp_dev in boxes and w.cb_channel in boxes
+        for box in boxes:
+            for step in (-120, 120):
+                column.ensureWidgetVisible(box)
+                qt_app.processEvents()
+                was = bar.value()
+                at = box.mapTo(w, box.rect().center())
+                assert w.childAt(at) in (box, *box.findChildren(QtWidgets.QWidget))
+                # through the window system: Qt passes only such an event on to the parent
+                QTest.wheelEvent(w.windowHandle(), QtCore.QPointF(at), QtCore.QPoint(0, step))
+                qt_app.processEvents()
+                end = bar.maximum() if step < 0 else bar.minimum()
+                assert bar.value() != was or was == end, "the column did not scroll"
+        assert w._capture_state() == before
+    finally:
+        w.hide()

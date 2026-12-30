@@ -15,6 +15,16 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.13.2 — 2026-12-30
+
+### Fixed
+- **GUI: the mouse wheel no longer changes the settings it passes over.** Scrolling the
+  settings column with the pointer on a field turned that field: «Deviation» went from 7 to
+  0.1 MHz in seven clicks, which leaves 99 % of the power in 0.1 MHz, a carrier with next to
+  no video, and the value was saved for the next start. The channel, the AC coupling and
+  every other box of the column could move the same way. The wheel now only scrolls.
+  **Check «Deviation» after updating**: a value changed this way stays saved.
+
 ## 0.13.1 — 2026-12-30
 
 ### Fixed
