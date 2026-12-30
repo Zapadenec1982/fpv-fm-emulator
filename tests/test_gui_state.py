@@ -626,3 +626,21 @@ def test_a_digital_link_is_chosen_and_restored(qt_app, settings):
     assert again.cb_pattern.isEnabled() and again.cb_link_width.count() == 0
     assert "link_width_mhz" not in again._build_scenario()["signal"] or \
         again._build_scenario()["signal"]["link_width_mhz"] is None
+
+
+def test_a_scenario_locks_the_channel_it_would_ignore(qt_app, settings):
+    """A scenario sends on the carrier of its file; the channel fields went nowhere."""
+    w = _window(settings)
+    fields = (w.sp_freq, w.cb_band, w.cb_channel)
+    assert all(f.isEnabled() for f in fields)
+    w.cb_mode.setCurrentIndex(1)
+    assert not any(f.isEnabled() for f in fields)
+    assert "Manual carrier" in w.sp_freq.toolTip()
+    w.cb_mode.setCurrentIndex(0)
+    assert all(f.isEnabled() for f in fields)
+    i = w.cb_link.findData("dji15")
+    w.cb_link.setCurrentIndex(i)
+    w.cb_channel.setCurrentIndex(w.cb_channel.findData("R:R4"))
+    scen = w._build_scenario()
+    assert scen["signal"]["link"] == "dji15"
+    assert scen["static"]["freq_mhz"] == pytest.approx(5769.0), "a link on a channel of one's own"

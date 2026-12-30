@@ -1431,9 +1431,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_start.setEnabled(not running)
         self.btn_stop.setEnabled(running)
         # frozen while on air: everything the running sink would NOT follow
-        for w in (self.cb_backend, self.cb_mode, self.cb_lang,
-                  self.btn_probe, self.sp_freq, self.cb_band, self.cb_channel):
+        for w in (self.cb_backend, self.cb_mode, self.cb_lang, self.btn_probe):
             w.setEnabled(not running)
+        # a scenario takes its carrier from its file: a channel picked here went nowhere
+        for w in (self.sp_freq, self.cb_band, self.cb_channel):
+            w.setEnabled(not running and not scenario_mode)
+            w.setToolTip(t("The scenario file sets the carrier. Choose «Manual carrier "
+                           "(static)» to send on a channel of your own; a digital link "
+                           "is chosen there under «Link».") if scenario_mode else "")
         # backend-specific fields: only the selected backend's, and none on air
         self._sync_backend_controls()
         # in scenario mode the YAML file owns the whole Signal group

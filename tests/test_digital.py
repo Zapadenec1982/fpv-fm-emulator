@@ -6,6 +6,7 @@ import pytest
 
 from fpv_emulator.cli import main
 from fpv_emulator.digital import BURST_RMS, LINKS, MIN_LOOP_S, DigitalSignal, check_link
+from fpv_emulator.fm import INT16_SCALE
 from fpv_emulator.scenarios import SignalParams
 
 FS = 27e6           # what the scanner under test reads; on the grid of both links
@@ -81,7 +82,10 @@ def test_share_of_time_on_the_air(link, duty):
         assert 0.73 <= on.mean() <= 0.79, "the measured 73-79 %"
     p = np.abs(x[on].astype(np.complex128)) ** 2
     assert math.sqrt(p.mean()) == pytest.approx(BURST_RMS, rel=0.02)
-    assert np.abs(x).max() < 32767, "no clipping"
+    clipped = (np.abs(x.real) >= 32767) | (np.abs(x.imag) >= 32767)
+    assert clipped.mean() < 1e-5, "the peaks fit int16"
+    fm_db = 20 * math.log10(INT16_SCALE / BURST_RMS)
+    assert fm_db == pytest.approx(6.0, abs=0.1), "a burst is 6 dB under the FM carrier"
 
 
 @pytest.mark.parametrize("link", list(LINKS))

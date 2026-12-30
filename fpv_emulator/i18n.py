@@ -145,6 +145,7 @@ CATALOG_UK: Dict[str, str] = {
     "Stopping the transmission — the window will close once the device is released…": "Зупиняю передачу — вікно закриється, щойно пристрій буде звільнено…",
     "The 'sweep' block resolves to zero frequencies — check channels / band / group / freq_list_mhz / ranges.": "Блок 'sweep' не дає жодної частоти — перевірте channels / band / group / freq_list_mhz / ranges.",
     "The previous transmission thread is still running — TX was not restarted (device {device} is busy)": "Попередній потік передачі ще працює — TX не перезапущено (пристрій {device} зайнятий)",
+    "The scenario file sets the carrier. Choose «Manual carrier (static)» to send on a channel of your own; a digital link is chosen there under «Link».": "Несучу задає файл сценарію. Щоб передавати на своєму каналі, оберіть «Ручна несуча (static)»; цифровий лінк вибирається там, у полі «Лінк».",
     "The scenario file sets the standard, pattern, sample rate and deviation. Choose «Manual carrier (static)» to set them by hand.": "Стандарт, патерн, частоту дискретизації й девіацію задає файл сценарію. Щоб виставити їх вручну, оберіть «Ручна несуча (static)».",
     "The transmission thread did not stop within {sec} s — the device may still be radiating": "Потік передачі не зупинився за {sec} с — пристрій може досі випромінювати",
     "Transmission failed: {err}": "Передача обірвалась: {err}",

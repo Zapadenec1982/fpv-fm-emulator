@@ -15,6 +15,17 @@ error dialog, at the top of `probe`, and via `--version`.
 
 ---
 
+## 0.13.1 — 2026-12-30
+
+### Fixed
+- **The digital link went out 12 dB under the FM video.** A burst kept 18 dB between its RMS
+  and the top of int16 where 12 are enough; it is now 6 dB under the FM carrier at the same
+  power setting, and its peaks still fit. On the air at 5780 MHz the scanner it is made for
+  found nothing digital at all, so a weak signal is the likely reason; not yet checked again.
+- **GUI: in scenario mode the band, channel and carrier fields are locked.** A scenario sends
+  on the carrier of its file, and a channel picked there went nowhere. The tooltip says to
+  choose «Manual carrier (static)» for a link on a channel of one's own.
+
 ## 0.13.0 — 2026-12-29
 
 ### Added

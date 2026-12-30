@@ -38,7 +38,7 @@ with scenarios (band sweep, power ramp, several "drones" at once) or manually.
 
 ## Download (no git, no terminal)
 
-1. **[⬇ Download ZIP — v0.13.0](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.13.0.zip)** — the tagged
+1. **[⬇ Download ZIP — v0.13.1](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/tags/v0.13.1.zip)** — the tagged
    version this README describes, and the one to quote if something misbehaves.
    ([what is new](https://github.com/Zapadenec1982/fpv-fm-emulator/releases/latest) · [all versions](https://github.com/Zapadenec1982/fpv-fm-emulator/tags) · [the moving tip of `main`](https://github.com/Zapadenec1982/fpv-fm-emulator/archive/refs/heads/main.zip),
    which changes between releases.)
@@ -116,7 +116,7 @@ scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
 docs/             the emulator compared with recordings of a real VTX
-tests/            offline core tests (pytest, 529 of them)
+tests/            offline core tests (pytest, 530 of them)
 ```
 
 ---
@@ -406,7 +406,10 @@ python -m fpv_emulator.cli gen --link dji15 --sample-rate 27e6 --seconds 0.2 --o
 python -m fpv_emulator.cli tx --backend pluto --freq-mhz 5780 --link dji30 --sample-rate 27e6
 ```
 
-A scenario: [config/scenarios/static_dji15.yaml](config/scenarios/static_dji15.yaml).
+A scenario: [config/scenarios/static_dji15.yaml](config/scenarios/static_dji15.yaml), on
+5780 MHz. A scenario takes its carrier from its file, so in the GUI the channel fields are
+locked while one is chosen: for a link on a channel of your own, choose **Manual carrier
+(static)**, then the band, the channel and **Link**.
 The numbers below were measured by the scanner this mode is made for, on public
 RFUAV recordings and one live drone heard at
 5738–5814 MHz. What nobody measured is **assumed** and marked so:
@@ -427,8 +430,10 @@ RFUAV recordings and one live drone heard at
   out weaker (it warns). A width that does not fit is refused with a message.
 - Any sample rate works whose frame (2 ms for `dji15`, 2.5 ms for `dji30`) is a whole number of
   samples. Off the 15/30 kHz grid the link is made on its own grid and resampled.
-- A burst is a quarter of the FM carrier in amplitude (−12 dB), so the peaks of OFDM fit
-  16 bits; averaged over time the link is weaker still, by its share of time on the air.
+- A burst is half the FM carrier in amplitude (−6 dB at the same power setting), so 4× its
+  RMS still fits 16 bits: the OFDM envelope passes that in 1e−7 of the samples. Averaged
+  over time the link is weaker still, by its share of time on the air (−1.2 dB for `dji15`,
+  −7 dB for `dji30`). Before 0.13.1 a burst was −12 dB.
 - A Pluto repeats whole frames, at least 20 ms of them: the data comes back only where the
   buffer starts again. A file with `--seconds` gets new data in every frame.
 - `multi_drone` sends FM video only.
@@ -671,7 +676,7 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-529 offline tests, no hardware required; ten of them need an external decoder (below) and
+530 offline tests, no hardware required; ten of them need an external decoder (below) and
 ten need ffmpeg, and they are skipped without it. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and

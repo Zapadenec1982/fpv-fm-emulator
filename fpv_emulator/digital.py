@@ -45,9 +45,11 @@ from .i18n import t
 #: The analog FM video, what every scenario sends unless told otherwise.
 FM = "fm"
 
-#: Level of the subcarriers while a burst is on, RMS of I+Q in to_int16_iq() units: a
-#: quarter of the FM carrier, so the peaks of OFDM (rarely above 4x the RMS) fit int16.
-BURST_RMS = INT16_SCALE / 4
+#: Level of the subcarriers while a burst is on, RMS of I+Q in to_int16_iq() units: half
+#: the FM carrier (-6 dB), so 4x the RMS still fits int16. The envelope of OFDM is
+#: Rayleigh: it passes 4x its RMS in exp(-16) = 1e-7 of the samples. A quarter (0.13.0)
+#: kept 18 dB in hand where 12 do, and went out 12 dB under the FM video.
+BURST_RMS = INT16_SCALE / 2
 
 #: A loop shorter than this would bring the random data back often enough for a scanner
 #: to take it for a repeat the real link does not have.
