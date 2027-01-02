@@ -36,6 +36,25 @@ error dialog, at the top of `probe`, and via `--version`.
   the other backends, the video settings of a digital link. «HW range» moved to «Output». The
   lowest carrier is 900 MHz, the lowest channel of `bands.yaml`.
 - The scenario `static_dji15` moved from 5780 to 5768.5 MHz, channel 1 of the O3.
+- **GUI: a Pluto is offered only the link widths it can send.** Up to 18 MHz at first, which
+  a board that stops at 30.72 MSPS takes too. The board says at every Start which rates it
+  takes, and the GUI remembers it: on one that takes 61.44 MSPS the 36 and 46 MHz links are
+  offered after the first Start.
+
+### Fixed
+- **Linux: the GUI did not start after the disk got another NTFS driver** («Environment not
+  found»). `setup.sh` made `.venv-linux` of symbolic links, and `ntfs-3g` does not read those
+  made by `ntfs3`. It puts copies of Python there now. An environment that has lost its links
+  is rebuilt by running `setup.sh` again.
+- **GUI: the window opened with colour bars beside a digital link.** It shows noise now, as
+  when the link is chosen by hand, and the first picture of a file that was left in the field.
+- **A DJI-like link that was on air was reported as «The transmitter did not start».** The
+  check listened for 4096 samples, 0.24 ms at 17 MSPS, and the O4 link is silent for 2 of every
+  2.5 ms: in a simulation it heard only the pause in 70 % of the looks, and all three attempts
+  failed in 35 % of the Starts. It now listens for 3 ms, longer than one period.
+- **Stop could leave such a link on air**, for the same reason: on a board that plays a
+  destroyed buffer on, the pause was taken for silence. Found in the code and reproduced in a
+  test, not seen on a board.
 
 ## 0.13.2 — 2026-12-30
 

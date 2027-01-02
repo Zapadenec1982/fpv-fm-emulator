@@ -274,6 +274,14 @@ def switch_tx_lo(sdr, phy_name: str, on: bool) -> bool:
     return tx_lo_on(sdr, phy_name) is on
 
 
+#: How long tx_is_playing() listens: longer than one period of every link in digital.LINKS.
+#: The O4 link is silent for 2 of its 2.5 ms, and a shorter look often saw only that.
+_LISTEN_S = 3e-3
+
+#: The pieces it is judged by, samples: a short burst must not drown in the silence around it.
+_LISTEN_PIECE = 1024
+
+
 def tx_is_playing(sdr, freq_hz: float) -> Optional[bool]:
     """Is the TX DMA actually playing the buffer?
 
@@ -293,12 +301,14 @@ def tx_is_playing(sdr, freq_hz: float) -> Optional[bool]:
         sdr.rx_lo = int(freq_hz)
         sdr.gain_control_mode_chan0 = "manual"
         sdr.rx_hardwaregain_chan0 = 20.0
-        sdr.rx_buffer_size = 4096
+        pieces = int(np.ceil(_LISTEN_S * float(sdr.sample_rate) / _LISTEN_PIECE))
+        sdr.rx_buffer_size = pieces * _LISTEN_PIECE
         sdr.loopback = 1
         try:
             for _ in range(3):
                 sdr.rx()                      # flush stale buffers
-            power = float(np.mean(np.abs(sdr.rx()) ** 2))
+            heard = np.abs(sdr.rx()) ** 2
+            power = float(heard.reshape(-1, _LISTEN_PIECE).mean(axis=1).max())
         finally:
             # first, and here: nobody reads this buffer again (see release_buffers)
             sdr.rx_destroy_buffer()
@@ -421,6 +431,8 @@ class PlutoSink(BaseSink):
     def __init__(self, cfg: TxConfig):
         super().__init__(cfg)
         self._sdr = None
+        #: (min, max) sample rate the board published when it was opened, Hz; or None
+        self.fs_range: Optional[Tuple[float, float]] = None
         self._firmware = firmware_mod.Firmware()
         self._warned_mismatch = False
         self._rf_bw_hz: Optional[float] = None
@@ -539,15 +551,15 @@ class PlutoSink(BaseSink):
         # matches on scales with it. A quietly substituted rate would transmit a
         # carrier that looks right on a spectrum analyser and that the detector
         # cannot recognise, which is the worst failure this tool can have.
-        rng = allowed_sample_rates(sdr, phy_name)
+        rng = self.fs_range = allowed_sample_rates(sdr, phy_name)
         if rng and not (rng[0] <= self.cfg.fs <= rng[1]):
             del sdr
             raise RuntimeError(t(
                 "This board does not accept {wanted} MSPS — it allows {min}–{max}. "
-                "Set the sample rate within that range (in the GUI: 'Sample rate'). "
-                "It is not adjusted for you: the video timing is generated for the "
-                "rate you asked for, so substituting another one here would "
-                "transmit a picture the detector no longer recognises.",
+                "Take a sample rate within that range, and for a digital link a width "
+                "that fits in it. It is not adjusted for you: the signal is generated "
+                "for the rate you asked for, so at another one the detector would no "
+                "longer recognise it.",
                 wanted=f"{self.cfg.fs/1e6:.2f}", min=f"{rng[0]/1e6:.2f}",
                 max=f"{rng[1]/1e6:.2f}"))
 
@@ -1061,8 +1073,8 @@ class HackRFSink(BaseSink):
         # generated for the requested rate and the line timing scales with it.
         if not hk.FS_MIN_HZ <= cfg.fs <= hk.FS_MAX_HZ:
             raise RuntimeError(t(
-                "HackRF does not accept {wanted} MSPS — it allows {min}–{max}. Set "
-                "the sample rate within that range (in the GUI: 'Sample rate').",
+                "HackRF does not accept {wanted} MSPS — it allows {min}–{max}. Take "
+                "a sample rate within that range.",
                 wanted=f"{cfg.fs/1e6:.2f}", min=f"{hk.FS_MIN_HZ/1e6:.0f}",
                 max=f"{hk.FS_MAX_HZ/1e6:.0f}"))
         self._dev = None

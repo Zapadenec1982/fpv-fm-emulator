@@ -609,3 +609,81 @@ def test_a_board_that_radiates_after_stop_is_reported(live):
     LivePluto.refuse_tx = 1
     sink.stop()
     assert "may still be radiating" in str(sink._error)
+
+
+# ------------------- a link that is silent most of the time -------------------
+class BurstPluto(LivePluto):
+    """Digital loopback of what the DMA plays, sample by sample, from a chosen moment."""
+    playing = None
+    at = 0                      # where in the buffer the next look begins
+
+    def rx(self):
+        if self._rxbuf is None:
+            self._rxbuf, self.pos = LiveBuffer(self.live, "rx"), BurstPluto.at
+        n, buf = self.rx_buffer_size, BurstPluto.playing
+        if buf is None:
+            return np.zeros(n, np.complex64)
+        got = buf[(self.pos + np.arange(n)) % buf.size]
+        self.pos += n
+        return got
+
+    def tx(self, data):
+        super().tx(data)
+        BurstPluto.playing = np.round(data / 16)        # int16 out, 12 bits back
+
+    def tx_destroy_buffer(self):
+        super().tx_destroy_buffer()
+        if not LivePluto.plays_on:
+            BurstPluto.playing = None
+
+
+@pytest.fixture
+def bursts(live, monkeypatch):
+    monkeypatch.setattr(sys.modules["adi"], "Pluto", BurstPluto)
+    monkeypatch.setattr(BurstPluto, "playing", None)
+    return BurstPluto
+
+
+@pytest.mark.parametrize("fs", [17e6, 27e6, 61.44e6])
+@pytest.mark.parametrize("link", ["dji15", "dji30"])
+def test_a_pause_of_the_link_is_not_a_stopped_transmitter(bursts, link, fs):
+    """The O4 link is silent 80 % of the time. The check looked for 0.24 ms, heard the
+    pause and refused to start a transmitter that a scanner could see."""
+    from fpv_emulator.digital import LINKS, DigitalSignal
+    assert backends._LISTEN_S > LINKS[link].frame_s
+    sink = _sink(fs=fs)
+    _open(sink)
+    sink._sdr.tx(DigitalSignal(link, None, fs).loop())
+    step = int(LINKS[link].frame_s * fs) // 40
+    for k in range(40):
+        bursts.at = k * step
+        assert backends.tx_is_playing(sink._sdr, 5768.5e6) is True, k
+    assert sink._sdr.rx_buffer_size == 1024, "left as it was found"
+    sink._sdr.tx_destroy_buffer()
+    assert backends.tx_is_playing(sink._sdr, 5768.5e6) is False
+
+
+def test_stop_silences_a_link_even_from_its_pause(bursts, board):
+    """Taken for silence, the pause left the buffer playing and the oscillator came back on."""
+    from fpv_emulator.digital import DigitalSignal
+    LivePluto.plays_on = True
+    lo = _with_lo(board, "0")
+    sink = _sink()
+    bursts.at = int(1e-3 * 20e6)            # 0.5 ms into the 2 ms pause
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        sink.start(DigitalSignal("dji30", None, 20e6).loop())
+    assert sink.running and len(LivePluto.made) == 1, "started at the first attempt"
+    sink.stop()
+    assert not bursts.playing.any() and sink._error is None
+    assert lo.value == "0", "as it was found, and with nothing left to send"
+
+
+def test_the_range_of_a_refused_rate_is_kept(board):
+    """The GUI chooses the rate itself, so it has to learn what this board takes."""
+    Board.current = Board(rates="[520833 1 30720000]")
+    sink = _sink(fs=54e6)
+    assert sink.fs_range is None
+    with pytest.raises(RuntimeError, match="30.72"):
+        _open(sink)
+    assert sink.fs_range == (520833.0, 30720000.0)

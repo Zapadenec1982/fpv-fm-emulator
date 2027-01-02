@@ -116,7 +116,7 @@ scripts/fetch_hackrf.py  fetches libhackrf for Windows into third_party/hackrf
 scripts/install_shortcut.sh  Linux shortcut (application menu and desktop)
 CHANGELOG.md      what changed in each version
 docs/             the emulator compared with recordings of a real VTX
-tests/            offline core tests (pytest, 534 of them)
+tests/            offline core tests (pytest, 545 of them)
 ```
 
 ---
@@ -443,7 +443,8 @@ RFUAV recordings and one live drone heard at
   itself only receives at 2.4 GHz; an Air 2S or a Mavic 3 transmits there.
 - **The GUI offers no other channels**; the command line and scenarios take any carrier.
 - **The width has to fit in 0.9 of the sample rate.** The GUI picks the rate itself and offers
-  a HackRF only the widths it can send. At 20 MSPS (a HackRF's maximum) and
+  only the widths that fit: on a Pluto those above 18 MHz appear after the first Start, if the
+  board takes the rate. At 20 MSPS (a HackRF's maximum) and
   27 MSPS that is 9.5, 10.9 and 18 MHz. 36 and 36.4 MHz need 40.4 MSPS or more, 46 MHz
   51.1 MSPS: a Pluto only, and the AD9361 TX filter ends at 40 MHz, so the edges of 46 MHz go
   out weaker (it warns). A width that does not fit is refused with a message.
@@ -695,7 +696,7 @@ the changelog's newest entry disagree, so they cannot drift apart.
 ```bash
 python -m pytest tests/ -q
 ```
-534 offline tests, no hardware required; ten of them need an external decoder (below) and
+545 offline tests, no hardware required; ten of them need an external decoder (below) and
 ten need ffmpeg, and they are skipped without it. They cover: band/channel lookup (including
 ambiguous bare names), the HW-range guard, composite video timing and levels, the
 color path (subcarrier, burst placement, PAL V-phase alternation), FM invariants and
@@ -755,7 +756,8 @@ at commit `d751df2`), so it has to be linked by hand.
   screen while the RF is plainly present on the analyser.
 - **A transmitter that reports success can be silent.** `tx()` returns without error
   while the DMA never starts. The sink verifies through digital loopback and retries,
-  because everything measured downstream of an unnoticed silent transmitter is wrong.
+  because everything measured downstream of an unnoticed silent transmitter is wrong. It
+  listens for 3 ms: a DJI-like link is silent for up to 2 ms at a time.
   The buffer can also play with the transmit oscillator switched off, so that is checked
   too.
 - **Stop can fail in silence as well.** A Nano on Tezuka went on playing the last buffer after

@@ -156,8 +156,13 @@ _STATE_TYPES = {
     "freq": float, "fs": float,
     "noise": _as_bool, "cnr": float, "cfo": float, "drift": float, "seconds": float,
     "gain": int, "verbose": _as_bool, "pluto_buffer": int,
-    "link": str, "link_width": float,
+    "link": str, "link_width": float, "board_fs_max": float,
 }
+
+#: The highest sample rate of a Pluto, Hz: what some boards take, and what every board met
+#: so far does. The second is assumed until the board has said, which it does at a Start.
+_PLUTO_FS_MAX_HZ = 61.44e6
+_PLUTO_FS_SURE_HZ = 30.72e6
 
 
 class _SettingsColumn(QtWidgets.QScrollArea):
@@ -218,6 +223,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.thread = None
         self.worker = None
         self._close_attempts = 0
+        # what the Pluto at the URI said when it was last opened
+        self._board_fs_max = _PLUTO_FS_SURE_HZ
         self._prev_showwarning = None
         # device-detail texts already shown this session (see _install_warning_hook)
         self._detail_seen: set = set()
@@ -289,6 +296,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.cb_channel.setCurrentIndex(i)
                 self._on_channel_changed()   # setCurrentIndex is silent if i was current
             self.cb_pattern.setCurrentText("color_bars")   # default: realistic FPV profile
+            self.preview.show_pattern(self.cb_pattern.currentText())
         else:
             self._apply_state(state)
         self._update_readouts()
@@ -327,6 +335,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cb_backend.addItems(["pluto", "hackrf", "soapy", "null", "file"])
         self.cb_backend.currentTextChanged.connect(self._on_backend_changed)
         self.ed_uri = QtWidgets.QLineEdit("ip:192.168.2.1")
+        # typed by hand: another board, and nothing is known about it yet
+        self.ed_uri.textEdited.connect(lambda _text: self._set_board_fs_max(_PLUTO_FS_SURE_HZ))
         self.ed_device = QtWidgets.QLineEdit("driver=hackrf")   # SoapySDR args
         self.ed_serial = QtWidgets.QLineEdit()                  # HackRF serial
         self.ed_serial.setPlaceholderText(t("empty = the first HackRF found"))
@@ -440,7 +450,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cb_link_width = QtWidgets.QComboBox()
         self.cb_link_width.setToolTip(
             t("Width of the digital link. The channels on offer depend on it, and the "
-              "band decides which widths there are."))
+              "band decides which widths there are. On a Pluto the ones above 18 MHz appear "
+              "after the first Start, if the board takes their sample rate."))
         self.cb_link_width.currentIndexChanged.connect(self._on_link_width_changed)
         self.cb_link.currentIndexChanged.connect(self._on_link_changed)
         self.cb_std = QtWidgets.QComboBox()
@@ -603,6 +614,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "hw": self.cb_hw.currentText(),
             "link": self.cb_link.currentData(),
             "link_width": self.cb_link_width.currentData() or 0.0,
+            "board_fs_max": self._board_fs_max,
             "link_band": self.cb_link_band.currentData() or "",
             "link_channel": self.cb_link_channel.currentData() or 0.0,
             "standard": self.cb_std.currentText(),
@@ -673,6 +685,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.cb_link.blockSignals(True)
             self.cb_link.setCurrentIndex(i_link)
             self.cb_link.blockSignals(False)
+        self._board_fs_max = state.get("board_fs_max") or _PLUTO_FS_SURE_HZ
         self._fill_link_bands(state.get("link_band"))
         self._fill_link_widths(state.get("link_width"), state.get("link_channel"))
         i_fw = self.cb_fw.findData(state.get("firmware"))
@@ -812,7 +825,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _fill_link_widths(self, keep=None, keep_channel=None) -> None:
         """The widths of the chosen link that the band has and the backend can send;
-        ``keep`` stays selected if it is one of them."""
+        ``keep`` stays selected if it is one of them, or else the widest below it."""
         link = self._link()
         band = self.cb_link_band.currentData()
         keep = self.cb_link_width.currentData() if keep is None else keep
@@ -822,8 +835,9 @@ class MainWindow(QtWidgets.QMainWindow):
         for mhz in (LINKS[link].widths_mhz if link != FM else ()):
             if mhz <= room and link_channels_mhz(link, mhz, band):
                 self.cb_link_width.addItem(f"{mhz:g} " + t("MHz"), mhz)
-        i = self.cb_link_width.findData(keep) if keep else -1
-        self.cb_link_width.setCurrentIndex(max(0, i))
+        fit = [i for i in range(self.cb_link_width.count())
+               if self.cb_link_width.itemData(i) <= (keep or 0.0)]
+        self.cb_link_width.setCurrentIndex(fit[-1] if fit else 0)
         self.cb_link_width.blockSignals(False)
         self._fill_link_channels(keep_channel)
 
@@ -855,7 +869,26 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _fs_ceiling_hz(self) -> float:
         from fpv_emulator.hackrf import FS_MAX_HZ
-        return FS_MAX_HZ if self.cb_backend.currentText() == "hackrf" else 61.44e6
+        return {"hackrf": FS_MAX_HZ, "pluto": self._board_fs_max}.get(
+            self.cb_backend.currentText(), _PLUTO_FS_MAX_HZ)
+
+    def _set_board_fs_max(self, hz: float) -> None:
+        """Offer the link widths that fit in what the board takes, and no others."""
+        if hz == self._board_fs_max:
+            return
+        self._board_fs_max = hz
+        was, had = self.cb_link_width.currentData(), self.cb_link_width.count()
+        self._fill_link_widths()
+        now, has = self.cb_link_width.currentData(), self.cb_link_width.count()
+        if was and now != was:
+            self._log(t("[info] this board takes up to {fs} MSPS, so a link {was} MHz wide does "
+                        "not fit in it and is no longer offered. {now} MHz is selected: press "
+                        "Start again.", fs=f"{hz / 1e6:g}", was=f"{was:g}", now=f"{now:g}"))
+        elif has > had:
+            self._log(t("[info] this board takes up to {fs} MSPS: links up to {max} MHz wide are "
+                        "offered now.", fs=f"{hz / 1e6:g}",
+                        max=f"{self.cb_link_width.itemData(has - 1):g}"))
+        self._update_readouts()
 
     def _sample_rate_hz(self) -> float:
         """What the manual signal needs. Only a file has a rate to choose: its reader's."""
@@ -868,9 +901,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if width:
             # room beside the band for the filters of the board, where there is any
             share = 0.75 if roomy else MAX_WIDTH_OF_FS
-            return next(fs for fs in (20e6, 27e6, 54e6, 61.44e6) if width <= share * fs)
+            top = self._fs_ceiling_hz()
+            return next((fs for fs in (20e6, 27e6, 54e6, 61.44e6)
+                         if fs <= top and width <= share * fs), top)
         std = self.cb_std.currentText()
-        if roomy and std == "NTSC60":
+        if roomy and std == "NTSC60" and self._fs_ceiling_hz() >= 27e6:
             return 27e6         # holds a whole line, which NTSC60 needs for its colours
         return SignalParams().sample_rate
 
@@ -1410,10 +1445,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.thread:
             self.thread.quit()
             self.thread.wait(2000)
+        rates = getattr(self.worker.sink, "fs_range", None) if self.worker else None
         self.thread = None
         self.worker = None
         self._close_attempts = 0
         self._set_running(False)
+        if rates:
+            self._set_board_fs_max(rates[1])
         self.status.showMessage(t("Stopped"), 3000)
 
     def _live_gain(self, gain_db: int):
@@ -1524,7 +1562,6 @@ def main():
     win = MainWindow()
     win.resize(win.opening_size(win.screen().availableSize()))
     win.show()
-    win.preview.show_pattern(win.cb_pattern.currentText())
     sys.exit(app.exec())
 
 

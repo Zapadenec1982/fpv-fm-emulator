@@ -48,8 +48,10 @@ if [ -e "$VENV" ] && ! "$PY" -c "import numpy" >/dev/null 2>&1; then
     rm -rf -- "$VENV"
 fi
 
+# --copies: on an NTFS disk the two Linux drivers (ntfs3, ntfs-3g) do not read each
+# other's symbolic links, and an environment made of links is lost with a driver change.
 echo "[1/5] Creating the $VENV environment ..."
-if ! python3 -m venv "$VENV"; then
+if ! python3 -m venv --copies "$VENV"; then
     echo "[!] Failed to create $VENV"
     exit 1
 fi

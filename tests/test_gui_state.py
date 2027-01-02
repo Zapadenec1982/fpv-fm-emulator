@@ -6,6 +6,7 @@ would silently change what their next launch does.
 """
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -337,6 +338,7 @@ def test_the_amplifier_extends_the_hackrf_power_scale(qt_app, settings):
 def test_a_hackrf_is_offered_only_the_links_it_can_send(qt_app, settings):
     w = _window(settings)
     w.cb_backend.setCurrentText("pluto")
+    w._set_board_fs_max(61.44e6)
     w.cb_link.setCurrentIndex(w.cb_link.findData("dji15"))
     w.cb_link_width.setCurrentIndex(w.cb_link_width.findData(36.0))
     assert w._current_signal()["sample_rate"] == 54e6
@@ -591,6 +593,7 @@ def test_a_digital_link_is_chosen_and_restored(qt_app, settings):
 
 def test_the_band_of_a_digital_link_is_chosen_and_restored(qt_app, settings):
     w = _window(settings)
+    w._set_board_fs_max(61.44e6)
     assert w.cb_link_band.isHidden()
     w.cb_link.setCurrentIndex(w.cb_link.findData("dji30"))
     assert not w.cb_link_band.isHidden()
@@ -614,6 +617,35 @@ def test_the_band_of_a_digital_link_is_chosen_and_restored(qt_app, settings):
     assert again.cb_link_band.currentData() == "5.8" and again._carrier_mhz() == 5768.5
 
 
+def test_the_window_opens_with_the_picture_of_its_signal(qt_app, settings, monkeypatch):
+    """main() drew the pattern over it: colour bars beside a digital link."""
+    import gui.app as app
+    made = []
+
+    class Window(MainWindow):
+        def __init__(self):
+            super().__init__(settings=settings)
+            made.append(self)
+
+        def show(self):
+            pass
+    monkeypatch.setattr(app, "MainWindow", Window)
+    monkeypatch.setattr(app.QtWidgets, "QApplication", lambda *_a: SimpleNamespace(
+        exec=lambda: 0, setWindowIcon=lambda *_a: None, setStyle=lambda *_a: None,
+        setDesktopFileName=lambda *_a: None, setApplicationName=lambda *_a: None))
+
+    def opened():
+        with pytest.raises(SystemExit):
+            sys.exit(app.main())
+        return made[-1], made[-1].preview._source.toImage()
+    w, bars = opened()
+    w.cb_link.setCurrentIndex(w.cb_link.findData("dji30"))
+    noise = w.preview._source.toImage()
+    assert noise != bars
+    w._save_state()
+    assert opened()[1] == noise
+
+
 def test_a_scenario_locks_the_channel_it_would_ignore(qt_app, settings):
     """A scenario sends on the carrier of its file; the channel fields went nowhere."""
     w = _window(settings)
@@ -628,13 +660,15 @@ def test_a_scenario_locks_the_channel_it_would_ignore(qt_app, settings):
     assert w._build_scenario()["static"]["freq_mhz"] == pytest.approx(5769.0)
 
 
-@pytest.mark.parametrize("backend", ["pluto", "hackrf", "soapy", "null"])
+@pytest.mark.parametrize("backend", ["pluto", "pluto 61.44", "hackrf", "soapy", "null"])
 def test_every_manual_choice_is_a_signal_that_exists(qt_app, settings, backend):
     """Whatever is picked, a detector has to be able to take it for what it is."""
     from fpv_emulator.digital import check_link
     from fpv_emulator.video import get_standard
     w = _window(settings)
-    w.cb_backend.setCurrentText(backend)
+    w.cb_backend.setCurrentText(backend.split()[0])
+    if " " in backend:
+        w._set_board_fs_max(61.44e6)
     for i in range(w.cb_std.count()):
         w.cb_std.setCurrentIndex(i)
         sig = w._current_signal()
@@ -664,6 +698,45 @@ def test_every_manual_choice_is_a_signal_that_exists(qt_app, settings, backend):
                     w.cb_link_channel.setCurrentIndex(k)
                     at = w._build_scenario()["static"]["freq_mhz"] * 1e6
                     assert low <= at - width / 2 and at + width / 2 <= high
+
+
+def _finish_on_a_board(w, top_hz):
+    """What is left of a run, started or refused, on a board that publishes this rate."""
+    w.worker = SimpleNamespace(sink=SimpleNamespace(fs_range=(520833.0, top_hz)))
+    w._on_finished()
+
+
+def test_a_board_is_offered_only_the_widths_it_takes(qt_app, settings):
+    """36.4 MHz asked a 30.72 MSPS board for 54: the first Start was always refused, and
+    the message sent the operator to a field that is no longer there."""
+    def widths(w):
+        return [w.cb_link_width.itemData(i) for i in range(w.cb_link_width.count())]
+
+    w = _window(settings)
+    w.cb_backend.setCurrentText("pluto")
+    w.cb_link.setCurrentIndex(w.cb_link.findData("dji30"))
+    w.cb_link_band.setCurrentIndex(w.cb_link_band.findData("2.4"))
+    # a board not met yet is asked for nothing it could refuse
+    assert widths(w) == [10.9, 18.0]
+    for i in range(2):
+        w.cb_link_width.setCurrentIndex(i)
+        assert w._sample_rate_hz() <= 30.72e6
+
+    _finish_on_a_board(w, 61.44e6)
+    assert widths(w) == [10.9, 18.0, 36.4, 46.0] and w.cb_link_width.currentData() == 18.0
+    assert "61.44 MSPS" in w.log.toPlainText() and "46 MHz" in w.log.toPlainText()
+    w.cb_link_width.setCurrentIndex(2)
+    w._save_state()
+    again = _window(settings)
+    assert again.cb_link_width.currentData() == 36.4, "remembered"
+
+    # another board at the same address: refused once, then the nearest width that fits
+    _finish_on_a_board(again, 30.72e6)
+    assert widths(again) == [10.9, 18.0] and again.cb_link_width.currentData() == 18.0
+    assert "36.4 MHz" in again.log.toPlainText()
+    _finish_on_a_board(again, 61.44e6)
+    again.ed_uri.textEdited.emit("ip:192.168.2.2")
+    assert widths(again) == [10.9, 18.0], "nothing is known about a board at a new address"
 
 
 def test_settings_that_are_gone_are_left_in_the_old_file(qt_app, settings):

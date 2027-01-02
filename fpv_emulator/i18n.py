@@ -65,7 +65,7 @@ CATALOG_UK: Dict[str, str] = {
     "[info] firmware profile forced to «{name}» — it stays set for the next launch too. Auto is right for both boards.": "[info] профіль прошивки примусово встановлено на «{name}» — він лишиться таким і на наступний запуск. Для обох наших плат правильний вибір — «Авто».",
     "[info] firmware profile: {name} (not auto)": "[info] профіль прошивки: {name} (не «Авто»)",
     "firmware profile: which ways of setting the sample rate may be tried (default: auto — try the filtered path, fall back)": "профіль прошивки: які способи задання частоти дискретизації дозволено пробувати (типово: auto — спробувати шлях із фільтром, за потреби відкотитись)",
-    "This board does not accept {wanted} MSPS — it allows {min}–{max}. Set the sample rate within that range (in the GUI: 'Sample rate'). It is not adjusted for you: the video timing is generated for the rate you asked for, so substituting another one here would transmit a picture the detector no longer recognises.": "Ця плата не приймає {wanted} MSPS — вона дозволяє {min}–{max}. Задайте частоту дискретизації в цих межах (у GUI: «Частота дискретизації»). Автоматично її не змінюємо: відеотайминг згенеровано саме під запитану частоту, тож підміна тут вивела б у ефір картинку, яку детектор уже не розпізнає.",
+    "This board does not accept {wanted} MSPS — it allows {min}–{max}. Take a sample rate within that range, and for a digital link a width that fits in it. It is not adjusted for you: the signal is generated for the rate you asked for, so at another one the detector would no longer recognise it.": "Ця плата не приймає {wanted} MSPS — вона дозволяє {min}–{max}. Візьміть частоту дискретизації в цих межах, а для цифрового лінку — ширину, що в неї влазить. Автоматично її не змінюємо: сигнал згенеровано саме під запитану частоту, на іншій детектор його вже не розпізнає.",
     "This board refused the interpolating FIR filter that comes with the sample rate; {rate} MSPS was set with the filter off. Image rejection either side of the passband is a little weaker — the video itself is unchanged.": "Ця плата не прийняла інтерполяційний FIR-фільтр, який іде разом із частотою дискретизації; {rate} MSPS встановлено з вимкненим фільтром. Придушення дзеркал обабіч смуги трохи гірше — саме відео не змінюється.",
     "The device rejected {attr} = {value}{unit} ({err}).{avail}": "Пристрій відхилив {attr} = {value}{unit} ({err}).{avail}",
     "It accepts: {range}": "Він приймає: {range}",
@@ -357,7 +357,8 @@ CATALOG_UK: Dict[str, str] = {
     "HackRF connected": "HackRF підключено",
     "  TX: {fmin}–{fmax} MHz, {smin}–{smax} MSPS, 8-bit IQ": "  TX: {fmin}–{fmax} МГц, {smin}–{smax} MSPS, IQ 8 біт",
     "  Direct 5.8 GHz: YES (output power there is low)": "  5.8 ГГц напряму: ТАК (вихідна потужність там низька)",
-    "HackRF does not accept {wanted} MSPS — it allows {min}–{max}. Set the sample rate within that range (in the GUI: 'Sample rate').": "HackRF не приймає {wanted} MSPS — він дозволяє {min}–{max}. Задайте частоту дискретизації в цих межах (у GUI: «Частота дискретизації»).",
+    "[info] this board takes up to {fs} MSPS, so a link {was} MHz wide does not fit in it and is no longer offered. {now} MHz is selected: press Start again.": "[info] ця плата приймає щонайбільше {fs} MSPS, тож лінк завширшки {was} МГц у неї не влазить і більше не пропонується. Вибрано {now} МГц: натисніть «Старт» ще раз.",
+    "HackRF does not accept {wanted} MSPS — it allows {min}–{max}. Take a sample rate within that range.": "HackRF не приймає {wanted} MSPS — він дозволяє {min}–{max}. Візьміть частоту дискретизації в цих межах.",
     "This signal needs a {want} MHz transmit filter; the HackRF allows up to {max} MHz, so {used} MHz was applied. The outermost sidebands are attenuated — the video and the line rate are unchanged.": "Цьому сигналу потрібен передавальний фільтр {want} МГц; HackRF дозволяє щонайбільше {max} МГц, тож застосовано {used} МГц. Крайні бічні смуги приглушені — саме відео й рядкова частота не змінюються.",
     "HackRF stopped streaming (USB error or unplugged) — nothing is on air.": "HackRF припинив потік (помилка USB або його відʼєднано) — в ефірі нічого немає.",
     "Failed to stop the HackRF transmission ({err}) — the device may still be radiating": "Не вдалося зупинити передачу HackRF ({err}) — пристрій, можливо, досі випромінює",
@@ -463,9 +464,13 @@ CATALOG_UK: Dict[str, str] = {
         "На 5.8 ГГц це канали, які публікує DJI. На 2.4 ГГц їх узято із записів Air 3S; "
         "широкий лінк там і будь-який на 5.1 ГГц іде посередині меж, сертифікованих у FCC.",
     "Width of the digital link. The channels on offer depend on it, and the band decides "
-    "which widths there are.":
+    "which widths there are. On a Pluto the ones above 18 MHz appear after the first Start, "
+    "if the board takes their sample rate.":
         "Ширина цифрового лінку. Від неї залежить перелік каналів, а від діапазону — "
-        "перелік ширин.",
+        "перелік ширин. На Pluto більші за 18 МГц з'являються після першого «Старту», якщо "
+        "плата приймає потрібну для них частоту дискретизації.",
+    "[info] this board takes up to {fs} MSPS: links up to {max} MHz wide are offered now.":
+        "[info] ця плата приймає до {fs} MSPS: тепер доступні лінки завширшки до {max} МГц.",
     "Sample rate of the file: what the program that reads it expects. A board gets its rate by itself, from what the signal needs.":
         "Частота дискретизації файлу: та, якої чекає програма, що його читатиме. Для плати її вибрано автоматично, за потребою сигналу.",
     "⚠ A little wider than this device can send: the very edges are cut off.":
